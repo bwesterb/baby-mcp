@@ -228,9 +228,9 @@ Tools:
 
 | tool | what |
 |---|---|
-| `log` | New entry: `text`, `at` (default now), optional `duration_min`, `fields`, `needs_attention_by/why`. Returns the entry, plus `possible_duplicates`: entries within 15 minutes that share a field group (feed, diaper, vomit, measurement). |
-| `update` | Change an entry by id and `version` (refused if stale; returns the new version): any of `at`, `duration_min`, `text`, `fields` (merge; a key with `null` sets deliberately-none, `remove` lists keys to make unknown again), attention. |
-| `delete` / `undelete` | Set or clear `deleted`; also take `version`. |
+| `log` | New entry: `text`, `at` (default now), optional `duration_min`, `fields`, `needs_attention_by/why`. Returns only what the agent can't know: `id`, `version` and the resolved `at`, plus `possible_duplicates`: entries within 15 minutes that share a field group (feed, diaper, vomit, measurement). |
+| `update` | Change an entry by id and `version` (refused if stale; returns only the new version, and `at` if given): any of `at`, `duration_min`, `text`, `fields` (merge; a key with `null` sets deliberately-none, `remove` lists keys to make unknown again), attention. |
+| `delete` / `undelete` | Set or clear `deleted`; take and return `version`. |
 | `entries` | Entries in a time range (default: today), oldest first; at most `limit` (default 200, at most 500), with `truncated` and `next_from` to continue. |
 | `history` | All versions of one entry. |
 | `attention` | Entries that need attention, by person and/or agent. |

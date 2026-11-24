@@ -362,8 +362,8 @@ async fn oauth_and_mcp() {
         "fields": {"bottle_breastmilk_ml": 60, "wet": true, "dirty": null}}),
     )
     .await;
-    assert!(!e && v["logged"] == true, "{v}");
-    let id = v["entry"]["id"].as_i64().unwrap();
+    assert!(!e && v["version"] == 1 && v["at"].is_string(), "{v}");
+    let id = v["id"].as_i64().unwrap();
     let (_, v) = tool(
         &t,
         &access,
@@ -372,7 +372,7 @@ async fn oauth_and_mcp() {
     )
     .await;
     assert!(
-        v["logged"] == true && v["possible_duplicates"][0]["id"] == id,
+        v["id"].is_i64() && v["possible_duplicates"][0]["id"] == id,
         "duplicate not reported: {v}"
     );
     let (e, v) = tool(
@@ -404,9 +404,13 @@ async fn oauth_and_mcp() {
     let mut with_why = partial;
     with_why["needs_attention_why"] = json!("still feeding: add duration and amount");
     let (e, v) = tool(&t, &access, "log", with_why).await;
-    assert!(!e && v["logged"] == true, "{v}");
+    assert!(!e, "{v}");
+    let partial_id = v["id"].clone();
+    let (_, v) = tool(&t, &access, "attention", json!({"by": "user"})).await;
+    let entries = v["entries"].as_array().unwrap();
+    let flagged = entries.iter().find(|e| e["id"] == partial_id).unwrap();
     assert_eq!(
-        v["entry"]["needs_attention"],
+        flagged["needs_attention"],
         json!({"by": ["user"], "why": "still feeding: add duration and amount"})
     );
     // Corrections name the version they were based on; none or a stale one is refused.
@@ -430,9 +434,11 @@ async fn oauth_and_mcp() {
     )
     .await;
     assert!(!e, "{v}");
-    assert_eq!(v["entry"]["version"], 2);
+    // Only what is new comes back: the version (the agent knows the rest).
+    assert_eq!(v, json!({"version": 2}));
+    let (_, h) = tool(&t, &access, "history", json!({"entry_id": id})).await;
     assert_eq!(
-        v["entry"]["fields"],
+        h["versions"][1]["fields"],
         json!({"bottle_breastmilk_ml": 60.0, "bottle_formula_ml": 20.0, "wet": true})
     );
     let (e, v) = tool(
@@ -466,7 +472,7 @@ async fn oauth_and_mcp() {
         "{v2}"
     );
     let (_, v) = tool(&t, &access, "delete", json!({"entry_id": id, "version": 2})).await;
-    assert_eq!(v["entry"]["deleted"], true);
+    assert_eq!(v, json!({"version": 3}));
     let (_, v) = tool(&t, &access, "status", json!({})).await;
     assert_eq!(v["today"]["total_ml"], 0.0);
     let (e, v) = tool(
@@ -476,7 +482,7 @@ async fn oauth_and_mcp() {
         json!({"entry_id": id, "version": 3}),
     )
     .await;
-    assert!(!e && v["entry"]["version"] == 4, "{v}");
+    assert!(!e && v == json!({"version": 4}), "{v}");
 
     // sql: reads the log, but not credentials, and never writes.
     let (e, v) = tool(
@@ -536,7 +542,7 @@ async fn oauth_and_mcp() {
         json!({"text": "temp", "at": days_ago, "fields": {"temp_c": 36.9}}),
     )
     .await;
-    let old = v["entry"]["id"].as_i64().unwrap();
+    let old = v["id"].as_i64().unwrap();
     let (e, v) = tool(
         &t,
         &access,
@@ -546,7 +552,7 @@ async fn oauth_and_mcp() {
     .await;
     assert!(!e, "{v}");
     assert_eq!(
-        v["entry"]["at"].as_str().unwrap(),
+        v["at"].as_str().unwrap(),
         format!("{} 00:01", &days_ago[..10])
     );
     let (e, _) = tool(

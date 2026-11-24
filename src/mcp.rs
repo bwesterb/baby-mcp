@@ -76,7 +76,7 @@ fn tools(tz: &str) -> Value {
         json!({"type": "integer", "description": "the entry's version as you last saw it"});
     json!([
         {"name": "log", "title": "Log an entry",
-         "description": format!("Add an entry for one moment; returns it with its id and version. Also returns possible_duplicates: entries of the same kind (feed, diaper, …) within {} minutes.", DUPLICATE_WINDOW / 60),
+         "description": format!("Add an entry for one moment. Returns its id, version and start time, and possible_duplicates: entries of the same kind (feed, diaper, …) within {} minutes.", DUPLICATE_WINDOW / 60),
          "inputSchema": {"type": "object", "required": ["text"], "properties": {
             "text": {"type": "string", "description": "the user's words, or a faithful paraphrase"},
             "at": {"type": "string", "description": "start time: HH:MM, YYYY-MM-DD HH:MM or RFC 3339; default now"},
@@ -86,7 +86,7 @@ fn tools(tz: &str) -> Value {
             "needs_attention_why": {"type": "string", "description": "what is missing or needs checking; required with needs_attention_by"}}},
          "annotations": {"destructiveHint": false, "openWorldHint": false}},
         {"name": "update", "title": "Update an entry",
-         "description": "Change an entry; refused if `version` is no longer current. Only what you give changes: fields are merged, `remove` makes fields unknown again. Returns the entry with its new version.",
+         "description": "Change an entry; refused if `version` is no longer current. Only what you give changes: fields are merged, `remove` makes fields unknown again. Returns the new version (and the start time, if changed).",
          "inputSchema": {"type": "object", "required": ["entry_id", "version"], "properties": {
             "entry_id": id,
             "version": version,
@@ -351,7 +351,7 @@ fn call(app: &App, user: i64, name: &str, a: &Value) -> Result<Value, String> {
                     en::nearby(c, at, DUPLICATE_WINDOW, &groups)?
                 };
                 let e = en::insert(c, user, &n, t)?;
-                let mut out = json!({"logged": true, "entry": en::view(&e, clock, &names)});
+                let mut out = json!({"id": e.entry_id, "version": e.version, "at": clock.fmt(e.at)});
                 if !dups.is_empty() {
                     out["possible_duplicates"] =
                         json!(dups.iter().map(|e| en::view(e, clock, &names)).collect::<Vec<_>>());
@@ -403,7 +403,11 @@ fn call(app: &App, user: i64, name: &str, a: &Value) -> Result<Value, String> {
                     e.attention_why = Some(why.into());
                 }
                 let e = en::save(c, user, &e, t)?;
-                Ok(json!({"updated": true, "entry": en::view(&e, clock, &en::user_names(c)?)}))
+                let mut out = json!({"version": e.version});
+                if a["at"].is_string() {
+                    out["at"] = json!(clock.fmt(e.at));
+                }
+                Ok(out)
             })
         }
         "delete" | "undelete" => {
@@ -415,7 +419,7 @@ fn call(app: &App, user: i64, name: &str, a: &Value) -> Result<Value, String> {
                     e.deleted = want;
                     e = en::save(c, user, &e, t)?;
                 }
-                Ok(json!({name: true, "entry": en::view(&e, clock, &en::user_names(c)?)}))
+                Ok(json!({"version": e.version}))
             })
         }
         "entries" => {
