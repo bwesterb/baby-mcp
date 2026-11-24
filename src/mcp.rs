@@ -28,9 +28,9 @@ Logging ("drank 60 ml of pumped milk and had a wet diaper"):
 - After logging a feed, say which side to put her down facing: `status` sleep_facing.assumed_current (it counts that feed).
 - Times are local; a bare clock time means today, or yesterday if that would be in the future. Tell the user the time you logged.
 - Partial information ("she's drinking now, I'll tell you how much later"): log it now with needs_attention_by=["user"] and say in needs_attention_why what is missing. The parents see it on the status page and get a notification, so nothing is lost if this conversation is forgotten. Complete it later with `update` and clear the attention.
-- If `log` reports a likely duplicate (someone else may already have logged it), ask before logging again with confirm=true.
+- If `log` reports possible duplicates (someone else may already have logged it), check with the user and delete the extra entry if it is one.
 
-Corrections: `update`, `delete` and `undelete` by entry id; `history` shows every earlier version.
+Corrections: `update`, `delete` and `undelete` take the entry id and the version you last saw (every entry you are shown has one, and each change returns the new one); a stale version is refused: look at the entry again before retrying. `history` shows earlier versions.
 Entries typed on the web form wait for an agent (`attention` by agent): extract the fields, set `at` from the text if it names a time (the stored time is when it was typed), and clear the attention.
 
 Answering: use `status` for anything about now: what's next, when and how much. Its feeding guidance is a rule of thumb; a plan from the midwife, nurse or doctor that the user mentions takes precedence, so say so when they differ, and mention that intake at the breast isn't measured. For "when to feed", give the time to start (diaper first) and the feed time; put warnings first. Use `stats` for per-day totals, `entries` for the log, `sql` for anything else.
@@ -72,38 +72,40 @@ fn attention_schema() -> Value {
 
 fn tools(tz: &str) -> Value {
     let id = json!({"type": "integer", "description": "entry id"});
+    let version =
+        json!({"type": "integer", "description": "the entry's version as you last saw it"});
     json!([
         {"name": "log", "title": "Log an entry",
-         "description": "Add an entry for one moment. Refuses a likely duplicate (an entry within 15 minutes of the same kind: feed, diaper, …) unless confirm=true.",
+         "description": format!("Add an entry for one moment; returns it with its id and version. Also returns possible_duplicates: entries of the same kind (feed, diaper, …) within {} minutes.", DUPLICATE_WINDOW / 60),
          "inputSchema": {"type": "object", "required": ["text"], "properties": {
-            "text": {"type": "string", "description": "what the user said (or a faithful paraphrase)"},
+            "text": {"type": "string", "description": "the user's words, or a faithful paraphrase"},
             "at": {"type": "string", "description": "start time: HH:MM, YYYY-MM-DD HH:MM or RFC 3339; default now"},
             "duration_min": {"type": "number", "description": "duration in minutes, if known and final"},
             "fields": field_schema(),
             "needs_attention_by": attention_schema(),
-            "needs_attention_why": {"type": "string", "description": "required with needs_attention_by: what is missing or needs checking"},
-            "confirm": {"type": "boolean", "description": "log even if it looks like a duplicate"}}},
+            "needs_attention_why": {"type": "string", "description": "what is missing or needs checking; required with needs_attention_by"}}},
          "annotations": {"destructiveHint": false, "openWorldHint": false}},
         {"name": "update", "title": "Update an entry",
-         "description": "Change an entry. Fields are merged: given keys are set, keys in `remove` become unknown again.",
-         "inputSchema": {"type": "object", "required": ["entry_id"], "properties": {
+         "description": "Change an entry; refused if `version` is no longer current. Only what you give changes: fields are merged, `remove` makes fields unknown again. Returns the entry with its new version.",
+         "inputSchema": {"type": "object", "required": ["entry_id", "version"], "properties": {
             "entry_id": id,
+            "version": version,
             "at": {"type": "string", "description": "new start time: HH:MM (on the entry's own day), YYYY-MM-DD HH:MM or RFC 3339"},
             "duration_min": {"type": ["number", "null"], "description": "final duration in minutes; null clears it"},
             "text": {"type": "string", "description": "replaces the text"},
-            "fields": {"type": "object", "description": "the same fields as in `log` (null = deliberately nothing)"},
+            "fields": {"type": "object", "description": "as in `log`; null = deliberately nothing"},
             "remove": {"type": "array", "items": {"type": "string"}, "description": "field names to make unknown"},
             "needs_attention_by": attention_schema(),
-            "needs_attention_why": {"type": "string"}}},
+            "needs_attention_why": {"type": "string", "description": "kept if omitted"}}},
          "annotations": {"destructiveHint": true, "idempotentHint": true, "openWorldHint": false}},
-        {"name": "delete", "title": "Delete an entry", "description": "Mark an entry deleted (it can be undeleted).",
-         "inputSchema": {"type": "object", "required": ["entry_id"], "properties": {"entry_id": id}},
+        {"name": "delete", "title": "Delete an entry", "description": "Mark an entry deleted; `undelete` restores it.",
+         "inputSchema": {"type": "object", "required": ["entry_id", "version"], "properties": {"entry_id": id, "version": version}},
          "annotations": {"destructiveHint": true, "idempotentHint": true, "openWorldHint": false}},
         {"name": "undelete", "title": "Undelete an entry", "description": "Restore a deleted entry.",
-         "inputSchema": {"type": "object", "required": ["entry_id"], "properties": {"entry_id": id}},
+         "inputSchema": {"type": "object", "required": ["entry_id", "version"], "properties": {"entry_id": id, "version": version}},
          "annotations": {"destructiveHint": false, "idempotentHint": true, "openWorldHint": false}},
         {"name": "entries", "title": "List entries",
-         "description": "Entries in a time range, oldest first. Default: today (local). At most `limit` entries: with more, truncated is true and next_from is where to continue.",
+         "description": "Entries in a time range, oldest first; default today so far. Beyond `limit`, truncated is true and next_from is where to continue.",
          "inputSchema": {"type": "object", "properties": {
             "from": {"type": "string", "description": "YYYY-MM-DD or a time; default start of today"},
             "to": {"type": "string", "description": "YYYY-MM-DD (inclusive) or a time; default now"},
@@ -114,12 +116,12 @@ fn tools(tz: &str) -> Value {
          "inputSchema": {"type": "object", "required": ["entry_id"], "properties": {"entry_id": id}},
          "annotations": {"readOnlyHint": true}},
         {"name": "attention", "title": "Entries needing attention",
-         "description": "Entries waiting for a parent and/or an agent, with why.",
+         "description": "Entries waiting for a parent (user) or an agent, with why.",
          "inputSchema": {"type": "object", "properties": {
             "by": {"enum": ["user", "agent", "any"], "description": "default any"}}},
          "annotations": {"readOnlyHint": true}},
         {"name": "status", "title": "Current status",
-         "description": "The current situation: last feed, diapers, temperature and weight, with how long ago; next_feed_estimate (last feed + median recent gap, 2 h up to the plan's max; a top-up within 1 h counts with its feed (at most 2 h), also in feed counts; due_in or overdue_by; diapers aren't predicted: they're checked at feeds); next_feed_start (the earlier of it and day_plan.feed_by, less the parents' prep time); wet_diaper_warning (fewer wet diapers in 24 h than usual for the age); feeding_guidance: daily target (band middle), day_plan (feed_by: to reach it before 23:00), the next amount, max_gap, minimum (NVK minimum feeds per 24 h and longest pause, with the rule), aim_feeds_per_day, next_feed.latest_at / latest_start_at (latest_reason: pause or count), breast_side (which breast to start with), warnings (close to the longest pause or to too few feeds); sleep_facing.next (side to put the baby down on after the next feed, assuming alternation after each feed since the last logged side; put_down_now: the side after the feed just given, while none is logged); bath (the day the next is due, due.on, reminded that evening at due.at, overdue after that day; with or without soap: two a week, alternating); vitamins.to_give_today (with the rule); WHO weight percentiles, weight change against newborns with the same delivery mode, birth weight regained; today's and last-24 h totals; entries needing attention.",
+         "description": "Everything about now, each part with its own basis, rule or note: last feed, diapers, temperature and weight, with how long ago; next_feed_estimate (from her recent rhythm) and next_feed_start (when to start: prep time included, earlier if needed to reach the day's total); feeding_guidance (daily target, day_plan, next amount, NVK minimum, breast_side to start on, warnings); wet_diaper_warning; sleep_facing (side to put her down facing after the next feed; put_down_now right after one); bath and vitamins due; weight percentiles, birth weight regained; today's and last-24 h totals; entries needing attention.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
         {"name": "stats", "title": "Per-day statistics",
          "description": "Per local day: feeds, bottle ml by kind, breast minutes, diapers, spit-ups, temperature range, weight vs birth and WHO percentile, the longest gap between feeds the night before.",
@@ -130,7 +132,7 @@ fn tools(tz: &str) -> Value {
         {"name": "fields", "title": "Field registry", "description": "The structured fields entries can have, with types, units and allowed values.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
         {"name": "sql", "title": "Read-only SQL",
-         "description": format!("Run one read-only SQLite query for questions the other tools don't answer. Table `entry` (current versions; deleted=0 for live ones): entry_id, at (Unix seconds UTC), duration_s, text, fields (JSON), needs_attention_by, needs_attention_why, deleted, changed_at, changed_by, plus one column per registry field (e.g. bottle_formula_ml, wet). `entry_old` has earlier versions. Times: use datetime(at, 'unixepoch') (UTC; local is {tz}). At most 500 rows."),
+         "description": format!("Run one read-only SQLite query for questions the other tools don't answer. Table `entry` (current versions; deleted=0 for live ones): entry_id, version, at (Unix seconds UTC), duration_s, text, fields (JSON), needs_attention_by (1 user, 2 agent, 3 both), needs_attention_why, deleted, changed_at, changed_by (user.id; user has name), plus one column per registry field (e.g. bottle_formula_ml, wet). `entry_old`: earlier versions, with superseded_at. Times: use datetime(at, 'unixepoch') (UTC; local is {tz}). At most 500 rows."),
          "inputSchema": {"type": "object", "required": ["query"], "properties": {"query": {"type": "string"}}},
          "annotations": {"readOnlyHint": true}},
         {"name": "suggest", "title": "Suggest a feature",
@@ -225,6 +227,21 @@ fn one(app: &App, user: i64, req: &Value) -> Option<Value> {
 fn arg_i64(a: &Value, k: &str) -> Result<i64, String> {
     a[k].as_i64()
         .ok_or_else(|| format!("{k} is required (an integer)"))
+}
+
+/// The entry, if it is still at the version the caller last saw: a
+/// correction based on a stale read is refused rather than applied blindly.
+fn current(c: &rusqlite::Connection, a: &Value, id: i64) -> Result<en::Entry, String> {
+    let seen = arg_i64(a, "version")?;
+    let e = en::get(c, id)?;
+    if e.version != seen {
+        return Err(format!(
+            "entry {id} is at version {}, not {seen}: it changed since you read it. \
+             Look at it again (`history` shows what changed) before retrying",
+            e.version
+        ));
+    }
+    Ok(e)
 }
 
 fn attention_arg(a: &Value) -> Result<Option<i64>, String> {
@@ -328,25 +345,29 @@ fn call(app: &App, user: i64, name: &str, a: &Value) -> Result<Value, String> {
             app.db.run(|c| {
                 let names = en::user_names(c)?;
                 let groups = crate::registry::groups(&n.fields);
-                if !a["confirm"].as_bool().unwrap_or(false) && !groups.is_empty() {
-                    let dups = en::nearby(c, at, DUPLICATE_WINDOW, &groups)?;
-                    if !dups.is_empty() {
-                        return Ok(json!({
-                            "logged": false,
-                            "warning": "possible duplicate: entries within 15 minutes with the same kind of event already exist. Ask the user; to log anyway, call log again with confirm=true.",
-                            "existing": dups.iter().map(|e| en::view(e, clock, &names)).collect::<Vec<_>>(),
-                        }));
-                    }
-                }
+                let dups = if groups.is_empty() {
+                    Vec::new()
+                } else {
+                    en::nearby(c, at, DUPLICATE_WINDOW, &groups)?
+                };
                 let e = en::insert(c, user, &n, t)?;
-                Ok(json!({"logged": true, "entry": en::view(&e, clock, &names)}))
+                let mut out = json!({"logged": true, "entry": en::view(&e, clock, &names)});
+                if !dups.is_empty() {
+                    out["possible_duplicates"] =
+                        json!(dups.iter().map(|e| en::view(e, clock, &names)).collect::<Vec<_>>());
+                    out["warning"] = json!(format!(
+                        "logged, but entries of the same kind within {} minutes already exist: check with the user and delete the extra entry if it is a duplicate",
+                        DUPLICATE_WINDOW / 60
+                    ));
+                }
+                Ok(out)
             })
         }
         "update" => {
             let id = arg_i64(a, "entry_id")?;
             let fields = fields_arg(a)?;
             app.db.run(|c| {
-                let mut e = en::get(c, id)?;
+                let mut e = current(c, a, id)?;
                 if let Some(at) = a["at"].as_str() {
                     e.at = not_future(clock.parse_on(at, t, Some(e.at))?, t)?;
                 }
@@ -388,7 +409,7 @@ fn call(app: &App, user: i64, name: &str, a: &Value) -> Result<Value, String> {
         "delete" | "undelete" => {
             let id = arg_i64(a, "entry_id")?;
             app.db.run(|c| {
-                let mut e = en::get(c, id)?;
+                let mut e = current(c, a, id)?;
                 let want = name == "delete";
                 if e.deleted != want {
                     e.deleted = want;

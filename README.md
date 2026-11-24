@@ -46,8 +46,8 @@ parents log in with their own passkeys.
 
 | tool | what |
 |---|---|
-| `log` | add an entry: text plus fields; warns about a likely duplicate |
-| `update` / `delete` / `undelete` | change an entry by id; earlier versions are kept |
+| `log` | add an entry: text plus fields; points out possible duplicates |
+| `update` / `delete` / `undelete` | change an entry by id and the version last seen (a stale one is refused); earlier versions are kept |
 | `entries` | entries in a time range |
 | `history` | all versions of an entry |
 | `attention` | entries marked for an agent (or a parent) to look at |

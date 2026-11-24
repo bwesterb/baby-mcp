@@ -371,15 +371,10 @@ async fn oauth_and_mcp() {
         json!({"text": "wet diaper", "fields": {"wet": true}}),
     )
     .await;
-    assert_eq!(v["logged"], false, "duplicate not detected: {v}");
-    let (_, v) = tool(
-        &t,
-        &access,
-        "log",
-        json!({"text": "wet diaper", "fields": {"wet": true}, "confirm": true}),
-    )
-    .await;
-    assert_eq!(v["logged"], true);
+    assert!(
+        v["logged"] == true && v["possible_duplicates"][0]["id"] == id,
+        "duplicate not reported: {v}"
+    );
     let (e, v) = tool(
         &t,
         &access,
@@ -397,7 +392,7 @@ async fn oauth_and_mcp() {
     .await;
     assert!(e, "unknown field accepted");
     // Partial information: logged now, flagged for the parents, with a reason.
-    let partial = json!({"text": "drinking at the breast now", "fields": {"latch": "with_aid"}, "needs_attention_by": ["user"], "confirm": true});
+    let partial = json!({"text": "drinking at the breast now", "fields": {"latch": "with_aid"}, "needs_attention_by": ["user"]});
     let (e, v) = tool(&t, &access, "log", partial.clone()).await;
     assert!(
         e && v
@@ -414,18 +409,40 @@ async fn oauth_and_mcp() {
         v["entry"]["needs_attention"],
         json!({"by": ["user"], "why": "still feeding: add duration and amount"})
     );
+    // Corrections name the version they were based on; none or a stale one is refused.
+    let (e, v) = tool(&t, &access, "update", json!({"entry_id": id, "text": "x"})).await;
+    assert!(e && v.to_string().contains("version is required"), "{v}");
+    let (e, v) = tool(&t, &access, "delete", json!({"entry_id": id})).await;
+    assert!(e && v.to_string().contains("version is required"), "{v}");
     let (e, v) = tool(
         &t,
         &access,
         "update",
-        json!({"entry_id": id, "fields": {"bottle_formula_ml": 20}, "remove": ["dirty"]}),
+        json!({"entry_id": id, "version": 2, "text": "x"}),
+    )
+    .await;
+    assert!(e && v.to_string().contains("at version 1, not 2"), "{v}");
+    let (e, v) = tool(
+        &t,
+        &access,
+        "update",
+        json!({"entry_id": id, "version": 1, "fields": {"bottle_formula_ml": 20}, "remove": ["dirty"]}),
     )
     .await;
     assert!(!e, "{v}");
+    assert_eq!(v["entry"]["version"], 2);
     assert_eq!(
         v["entry"]["fields"],
         json!({"bottle_breastmilk_ml": 60.0, "bottle_formula_ml": 20.0, "wet": true})
     );
+    let (e, v) = tool(
+        &t,
+        &access,
+        "update",
+        json!({"entry_id": id, "version": 1, "text": "x"}),
+    )
+    .await;
+    assert!(e && v.to_string().contains("at version 2, not 1"), "{v}");
     let (_, v) = tool(&t, &access, "history", json!({"entry_id": id})).await;
     assert_eq!(v["versions"].as_array().unwrap().len(), 2);
     let (_, v) = tool(&t, &access, "status", json!({})).await;
@@ -448,11 +465,18 @@ async fn oauth_and_mcp() {
         v2["truncated"] == false && !v2["entries"].as_array().unwrap().is_empty(),
         "{v2}"
     );
-    let (_, v) = tool(&t, &access, "delete", json!({"entry_id": id})).await;
+    let (_, v) = tool(&t, &access, "delete", json!({"entry_id": id, "version": 2})).await;
     assert_eq!(v["entry"]["deleted"], true);
     let (_, v) = tool(&t, &access, "status", json!({})).await;
     assert_eq!(v["today"]["total_ml"], 0.0);
-    tool(&t, &access, "undelete", json!({"entry_id": id})).await;
+    let (e, v) = tool(
+        &t,
+        &access,
+        "undelete",
+        json!({"entry_id": id, "version": 3}),
+    )
+    .await;
+    assert!(!e && v["entry"]["version"] == 4, "{v}");
 
     // sql: reads the log, but not credentials, and never writes.
     let (e, v) = tool(
@@ -517,7 +541,7 @@ async fn oauth_and_mcp() {
         &t,
         &access,
         "update",
-        json!({"entry_id": old, "at": "00:01"}),
+        json!({"entry_id": old, "version": 1, "at": "00:01"}),
     )
     .await;
     assert!(!e, "{v}");
@@ -529,7 +553,7 @@ async fn oauth_and_mcp() {
         &t,
         &access,
         "update",
-        json!({"entry_id": old, "at": "2031-01-01 10:00"}),
+        json!({"entry_id": old, "version": 2, "at": "2031-01-01 10:00"}),
     )
     .await;
     assert!(e, "update into the future accepted");
@@ -537,7 +561,7 @@ async fn oauth_and_mcp() {
         &t,
         &access,
         "update",
-        json!({"entry_id": old, "text": "  "}),
+        json!({"entry_id": old, "version": 2, "text": "  "}),
     )
     .await;
     assert!(e, "blank text accepted");
