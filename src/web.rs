@@ -646,13 +646,14 @@ fn tl_day(
     } else {
         (1.0, "emo")
     };
-    // The day before as a ghost under what was logged (today only): its
-    // feeds and diapers a day later, moved to today's rhythm (ghost_shift).
-    if today {
+    // The day before as a ghost, a replay under the last 24 hours and the
+    // hours ahead (whichever days those are): its feeds and diapers a day
+    // later, moved to today's rhythm (ghost_shift).
+    {
         let shift = ghost_shift(entries, now);
         for e in entries.iter().filter(|e| e.at <= now) {
             let t = e.at + shift;
-            if t < from || t >= to {
+            if t < from.max(now - 86400) || t >= to {
                 continue;
             }
             let title = format!(
@@ -3667,6 +3668,8 @@ mod tests {
         let e = |t: &str, f: serde_json::Value| crate::status::entry(at(t), f);
         let feed = json!({"bottle_formula_ml": 60});
         let entries = [
+            e("2025-11-05 09:00", feed.clone()),
+            e("2025-11-05 20:00", feed.clone()),
             e("2025-11-06 08:00", feed.clone()),
             e(
                 "2025-11-06 11:00",
@@ -3680,7 +3683,7 @@ mod tests {
         // The last feed, 10:30, lines up with yesterday's 11:00: 23.5 hours.
         assert_eq!(ghost_shift(&entries, now), 23 * 3600 + 1800);
         assert_eq!(
-            ghost_shift(&entries[4..], now),
+            ghost_shift(&entries[6..], now),
             86400,
             "nothing a day before"
         );
@@ -3720,9 +3723,12 @@ mod tests {
             5,
             "only the day before: {today}"
         );
-        // Past days have none.
+        // Yesterday: over its last 24 hours only (20:00 → 19:30, not 09:00).
         let past = tl_day(&clock, &tr, &entries, None, now, days[1].0, days[1].1);
-        assert!(!past.contains("ghost"), "{past}");
+        assert!(
+            past.contains("Wed 20:00 (the day before)") && past.matches("ghost").count() == 1,
+            "{past}"
+        );
     }
 
     #[test]
