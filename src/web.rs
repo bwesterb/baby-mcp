@@ -646,6 +646,39 @@ fn tl_day(
     } else {
         (1.0, "emo")
     };
+    // The day before as a ghost under what was logged (today only): its
+    // feeds and diapers a day later, moved to today's rhythm (ghost_shift).
+    if today {
+        let shift = ghost_shift(entries, now);
+        for e in entries.iter().filter(|e| e.at <= now) {
+            let t = e.at + shift;
+            if t < from || t >= to {
+                continue;
+            }
+            let title = format!(
+                "{} (the day before) {}",
+                clock.zoned(e.at).strftime("%a %H:%M"),
+                entry_summary(e)
+            );
+            let diaper = if e.is("dirty") {
+                Some("💩")
+            } else if e.is("wet") {
+                Some("💧")
+            } else {
+                None
+            };
+            for (lane, emoji) in [(0, e.is_feed().then_some("🍼")), (1, diaper)] {
+                if let Some(emoji) = emoji {
+                    svg += &format!(
+                        r#"<text x="{:.1}" y="{}" text-anchor="middle" class="{emo} ghost"><title>{}</title>{emoji}</text>"#,
+                        x(t),
+                        lanes[lane],
+                        esc(&title)
+                    );
+                }
+            }
+        }
+    }
     let mut put = |lane: usize,
                    emoji: &str,
                    t: i64,
@@ -772,6 +805,27 @@ fn tl_day(
         );
     }
     svg + "</svg>"
+}
+
+/// How far the timeline's ghost of the day before is moved: about a day, so
+/// that the feed about a day before the last feed lands on that feed (the
+/// one nearest to exactly a day before, within 4 hours); else exactly a day.
+fn ghost_shift(entries: &[en::Entry], now: i64) -> i64 {
+    const DAY: i64 = 86400;
+    let feeds: Vec<i64> = entries
+        .iter()
+        .filter(|e| e.at <= now && e.is_feed())
+        .map(|e| e.at)
+        .collect();
+    let Some(&last) = feeds.iter().max() else {
+        return DAY;
+    };
+    feeds
+        .iter()
+        .map(|&f| last - f)
+        .filter(|d| (d - DAY).abs() <= 4 * 3600)
+        .min_by_key(|d| (d - DAY).abs())
+        .unwrap_or(DAY)
 }
 
 /// Server-sent events for open pages: "hello" with the log's version on
@@ -3602,6 +3656,73 @@ mod tests {
         assert_eq!(word_diff("same", "same"), "same");
         assert_eq!(word_diff("", "new <text>"), "<ins>new &lt;text&gt;</ins>");
         assert_eq!(word_diff("a b c", "a c"), "a <del>b </del>c");
+    }
+
+    #[test]
+    fn timeline_ghost() {
+        use serde_json::json;
+        let clock = crate::time::Clock::new("Europe/Amsterdam").unwrap();
+        let at = |s: &str| clock.parse(s, 0).unwrap();
+        let now = at("2025-11-07 14:00");
+        let e = |t: &str, f: serde_json::Value| crate::status::entry(at(t), f);
+        let feed = json!({"bottle_formula_ml": 60});
+        let entries = [
+            e("2025-11-06 08:00", feed.clone()),
+            e(
+                "2025-11-06 11:00",
+                json!({"bottle_formula_ml": 70, "wet": true}),
+            ),
+            e("2025-11-06 14:00", feed.clone()),
+            e("2025-11-06 17:00", feed.clone()),
+            e("2025-11-07 07:00", feed.clone()),
+            e("2025-11-07 10:30", feed.clone()),
+        ];
+        // The last feed, 10:30, lines up with yesterday's 11:00: 23.5 hours.
+        assert_eq!(ghost_shift(&entries, now), 23 * 3600 + 1800);
+        assert_eq!(
+            ghost_shift(&entries[4..], now),
+            86400,
+            "nothing a day before"
+        );
+        assert_eq!(ghost_shift(&[], now), 86400);
+        let tr = Track {
+            from: at("2025-11-05 00:00"),
+            to: now + TL_FUTURE,
+            z: TL_Z,
+        };
+        let days = tl_days(&clock, &tr, now);
+        let s = Status::default();
+        let today = tl_day(&clock, &tr, &entries, Some(&s), now, days[2].0, days[2].1);
+        let x = |t: &str| (at(t) - days[2].0) as f64 / 3600.0 * TL_ZOOM[TL_Z].pxh;
+        for (t, was) in [
+            ("2025-11-07 07:30", "Thu 08:00"),
+            ("2025-11-07 10:30", "Thu 11:00"),
+            ("2025-11-07 13:30", "Thu 14:00"),
+            ("2025-11-07 16:30", "Thu 17:00"),
+        ] {
+            assert!(
+                today.contains(&format!(
+                    r#"<text x="{:.1}" y="26" text-anchor="middle" class="emo ghost"><title>{was} (the day before)"#,
+                    x(t)
+                )),
+                "{t}: {today}"
+            );
+        }
+        assert!(
+            today.contains(&format!(
+                r#"<text x="{:.1}" y="50" text-anchor="middle" class="emo ghost"><title>Thu 11:00 (the day before) 🍼 70 ml formula · 💧</title>💧"#,
+                x("2025-11-07 10:30")
+            )),
+            "{today}"
+        );
+        assert_eq!(
+            today.matches("ghost").count(),
+            5,
+            "only the day before: {today}"
+        );
+        // Past days have none.
+        let past = tl_day(&clock, &tr, &entries, None, now, days[1].0, days[1].1);
+        assert!(!past.contains("ghost"), "{past}");
     }
 
     #[test]
