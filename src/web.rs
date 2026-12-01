@@ -664,6 +664,7 @@ fn tl_day(
         shift(|e| e.is("dirty")),
     );
     let ahead = |t: i64| t > now && t >= from && t < to;
+    let mut feed_ghosts = 0;
     for e in entries.iter().filter(|e| e.at <= now) {
         let title = format!(
             "{} (the day before) {}",
@@ -680,6 +681,7 @@ fn tl_day(
         };
         if e.is_feed() && ahead(e.at + feed) {
             ghost(0, e.at + feed, "🍼");
+            feed_ghosts += 1;
         }
         let (w, d) = (
             Some(e.at + wet).filter(|t| e.is("wet") && ahead(*t)),
@@ -810,7 +812,11 @@ fn tl_day(
         ".45",
     );
     let feed_gap = s.next_feed.map(|f| f.gap);
-    for t in later(feed_at, feed_gap, prep) {
+    // Not when yesterday's feeds replay ahead: they show what comes next.
+    for t in later(feed_at, feed_gap, prep)
+        .into_iter()
+        .filter(|_| feed_ghosts == 0)
+    {
         expect(0, "🍼", Some(t), feed_label(t), ".25");
     }
     if let Some(v) = s.vitamins.as_ref().filter(|v| !v.to_give().is_empty()) {
@@ -3761,6 +3767,22 @@ mod tests {
             "{today}"
         );
         assert_eq!(today.matches("ghost").count(), 5, "only ahead: {today}");
+        // With yesterday's feeds replaying, only the next expected feed, not
+        // more at the usual gap besides the ghosts.
+        let s = Status {
+            next_feed: Some(crate::status::FeedEstimate {
+                at: at("2025-11-07 14:30"),
+                gap: 3 * 3600,
+                n: 2,
+                usual: 3 * 3600,
+            }),
+            ..Default::default()
+        };
+        let today = tl_day(&clock, &tr, &entries, Some(&s), now, days[2].0, days[2].1);
+        assert!(
+            today.contains("14:30 feed (expected)") && !today.contains("17:30 feed (expected)"),
+            "{today}"
+        );
         // Past days: none.
         let past = tl_day(&clock, &tr, &entries, None, now, days[1].0, days[1].1);
         assert!(!past.contains("ghost"), "{past}");
