@@ -474,7 +474,11 @@ async fn oauth_and_mcp() {
     let (_, v) = tool(&t, &access, "delete", json!({"entry_id": id, "version": 2})).await;
     assert_eq!(v, json!({"version": 3}));
     let (_, v) = tool(&t, &access, "status", json!({})).await;
-    assert_eq!(v["today"]["total_ml"], 0.0);
+    assert!(
+        v["today"]["total_ml"].is_null(),
+        "no bottle ml: left out, not 0: {}",
+        v["today"]
+    );
     let (e, v) = tool(
         &t,
         &access,

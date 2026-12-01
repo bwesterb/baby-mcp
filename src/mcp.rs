@@ -70,6 +70,18 @@ fn attention_schema() -> Value {
            "description": "who still needs to look at this entry (empty = nobody)"})
 }
 
+/// The `status` tool's description: what it returns, and the fixed rules
+/// behind it (read once, not repeated in every answer; the feeding rule of
+/// thumb is in INSTRUCTIONS and each answer's target_basis).
+fn status_description() -> String {
+    use crate::feeding::{DAY_FROM_HOUR, NIGHT_FROM_HOUR};
+    format!(
+        "Everything about now, each part with its basis; empty parts are left out (counts of 0, no warnings). next_feed: `at` to feed (her rhythm, or earlier to reach the day's total: `why`), `start_at` = at minus prep (diaper first), amount, latest. sleep_facing.next: the side to put her down facing after the next feed. Also diapers, weight, totals, feeding_guidance, bath, vitamins. \
+Rules: day plan {DAY_FROM_HOUR:02}:00–{DAY_FROM_HOUR:02}:00, the night from {NIGHT_FROM_HOUR:02}:00 left to her. Minimum: NVK 2016 (waking newborns to feed). Bath: two a week, alternating with and without soap, due 3.5 days after the last (a sponge wash doesn't count), reminded at 18:00. Vitamins (RIVM): K daily from day 8 to 12 weeks unless {:.0} ml formula a day; D daily from day 8 to 4 years. Sleep: alternate the side the face is turned to after every feed. Growth: WHO weight-for-age (ignores the first days' loss); the change since birth against newborns of the same delivery mode (Paul et al. 2016). References, not a diagnosis.",
+        crate::entries::VITAMIN_K_FORMULA_ML
+    )
+}
+
 fn tools(tz: &str) -> Value {
     let id = json!({"type": "integer", "description": "entry id"});
     let version =
@@ -121,7 +133,7 @@ fn tools(tz: &str) -> Value {
             "by": {"enum": ["user", "agent", "any"], "description": "default any"}}},
          "annotations": {"readOnlyHint": true}},
         {"name": "status", "title": "Current status",
-         "description": "Everything about now, each part with its own basis, rule or note: last feed, diapers, temperature and weight, with how long ago; next_feed_estimate (from her recent rhythm) and next_feed_start (when to start: prep time included, earlier if needed to reach the day's total); feeding_guidance (daily target, day_plan, next amount, NVK minimum, breast_side to start on, warnings); wet_diaper_warning; sleep_facing (side to put her down facing after the next feed; put_down_now right after one); bath and vitamins due; weight percentiles, birth weight regained; today's and last-24 h totals; entries needing attention.",
+         "description": status_description(),
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
         {"name": "stats", "title": "Per-day statistics",
          "description": "Per local day: feeds, bottle ml by kind, breast minutes, diapers, spit-ups, temperature range, weight vs birth and WHO percentile, the longest gap between feeds the night before.",

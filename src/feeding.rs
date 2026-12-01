@@ -36,8 +36,6 @@ const PER_FEED_BACK: i64 = 2 * 86400;
 /// (a few ml would otherwise move "feed by" 2 hours earlier).
 const FEEDS_SLACK: f64 = 0.2;
 
-pub const NOTE: &str = "A guide from rules of thumb (first days 10 ml × day of life per feed up to 10 ml more, then 150–180 ml/kg/day; aiming for the middle), not medical advice; the plan of the nurse, midwife or doctor always takes precedence. Only bottle millilitres are counted: what she drinks at the breast is not measured, so with breastfeeding the bottle total looks lower.";
-
 fn median_f(mut v: Vec<f64>) -> Option<f64> {
     if v.is_empty() {
         return None;
@@ -401,7 +399,6 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
         .filter(|e| e.at > i.now - 86400 && e.at <= i.now)
         .collect();
     let given: f64 = last.iter().map(|e| bottle_ml(e)).sum();
-    let feeds_24h = eps.iter().filter(|f| f.0 > i.now - 86400).count();
     let breast_24h = last.iter().filter(|e| at_breast(e)).count();
     let shortfall = target - given;
 
@@ -417,15 +414,12 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
     let plan = day_plan(clock, i, target, per_feed, latest.as_ref().map(|l| l.0));
     Guidance {
         day_of_life: dol,
-        weight_g: i.weight_g,
         target,
         range,
         basis,
         feeds,
         per_day,
         per_feed,
-        given,
-        feeds_24h,
         breast_24h,
         shortfall,
         amount_ml: plan.amount,
@@ -445,7 +439,6 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
 #[derive(Debug, Clone, Default)]
 pub struct Guidance {
     pub day_of_life: i64,
-    pub weight_g: f64,
     pub target: f64,
     pub range: Option<(f64, f64)>,
     pub basis: String,
@@ -453,9 +446,7 @@ pub struct Guidance {
     /// Feeds on each of the last full days (newest first), for the basis.
     pub per_day: Vec<f64>,
     pub per_feed: f64,
-    /// Bottle millilitres, feeds and feeds at the breast in the last 24 hours.
-    pub given: f64,
-    pub feeds_24h: usize,
+    /// Feeds at the breast in the last 24 hours.
     pub breast_24h: usize,
     pub shortfall: f64,
     /// The suggested amount for the next feed (from `plan`).
@@ -501,27 +492,20 @@ impl Guidance {
             .map(|(t, _)| t - self.prep_s)
     }
 
+    /// The guidance for the `status` tool; the fixed rules (the rule of
+    /// thumb, the NVK source) are in the tool's description, the next feed's
+    /// amount and latest time in its `next_feed` (`next_feed_json`).
     pub fn to_json(&self, clock: &Clock) -> Value {
         let mut out = json!({
             "day_of_life": self.day_of_life,
-            "weight_g": self.weight_g,
             "target_ml_per_day": self.target.round(),
             "target_basis": self.basis,
             "feeds_per_day": self.feeds,
             "feeds_per_day_basis": if self.per_day.is_empty() { "default".to_string() } else {
                 format!("median of the last {} full day(s): {:?}", self.per_day.len(), self.per_day.iter().map(|x| *x as i64).collect::<Vec<_>>())
             },
-            "per_feed_ml": round5(self.per_feed),
-            "last_24h": {"bottle_ml": self.given.round(), "feeds": self.feeds_24h, "feeds_at_breast": self.breast_24h,
-                         "vs_target_ml": (-self.shortfall).round()},
-            "next_feed": {"amount_ml": self.amount_ml, "max_gap": fmt_dur(self.max_gap),
-                          "amount_basis": if self.plan.feeds_needed > 0 {
-                              format!("{:.0} ml still to go today in {} feed(s), at most {:.0} ml each", self.plan.remaining, self.plan.feeds_needed, round5(self.plan.max_per_feed))
-                          } else { format!("a normal feed: {:.0} ml per feed, at most {:.0}", self.per_feed, round5(self.plan.max_per_feed)) }},
             "day_plan": self.plan.to_json(clock, self.prep_s),
-            "minimum": {"feeds_per_day": self.min.feeds, "max_pause": fmt_dur(self.min.max_pause), "rule": self.min.rule,
-                        "source": "NVK, 'Advies ten aanzien van wakker maken van pasgeborenen voor voeding' (2016), for healthy term babies that grow and drink well"},
-            "note": NOTE,
+            "minimum": {"feeds_per_day": self.min.feeds, "max_pause": fmt_dur(self.min.max_pause), "rule": self.min.rule},
         });
         if let Some((lo, hi)) = self.range {
             out["range_ml_per_day"] = json!([lo.round(), hi.round()]);
@@ -529,23 +513,40 @@ impl Guidance {
         if let Some(aim) = self.aim {
             out["aim_feeds_per_day"] = json!(aim);
         }
-        if let Some((latest, why)) = &self.latest {
-            out["next_feed"]["latest_at"] = json!(clock.fmt(*latest));
-            out["next_feed"]["latest_reason"] = json!(why);
+        if !self.warnings.is_empty() {
+            out["warnings"] = self
+                .warnings
+                .iter()
+                .map(|w| json!({"kind": w.kind, "key": w.key, "text": w.text}))
+                .collect();
         }
-        if let Some(t) = self.latest_start() {
-            out["next_feed"]["latest_start_at"] = json!(clock.fmt(t));
-        }
-        out["warnings"] = self
-            .warnings
-            .iter()
-            .map(|w| json!({"kind": w.kind, "key": w.key, "text": w.text}))
-            .collect();
         if let Some(b) = &self.breast_side {
             out["breast_side"] = json!({"start": b.start, "reason": b.reason, "left_min_24h": b.left_min_24h, "right_min_24h": b.right_min_24h});
         }
         if let Some(g) = &self.growth_check {
             out["growth_check"] = json!(g);
+        }
+        out
+    }
+
+    /// The next feed's amount and latest time, for the `status` tool's
+    /// `next_feed`.
+    pub fn next_feed_json(&self, clock: &Clock) -> Value {
+        let mut out = json!({
+            "amount_ml": self.amount_ml,
+            "amount_basis": if self.plan.feeds_needed > 0 {
+                format!("{:.0} ml still to go today in {} feed(s), at most {:.0} ml each", self.plan.remaining, self.plan.feeds_needed, round5(self.plan.max_per_feed))
+            } else {
+                format!("a normal feed: {:.0} ml per feed, at most {:.0}", self.per_feed, round5(self.plan.max_per_feed))
+            },
+            "max_gap": fmt_dur(self.max_gap),
+        });
+        if let Some((latest, why)) = &self.latest {
+            out["latest_at"] = json!(clock.fmt(*latest));
+            out["latest_reason"] = json!(why);
+        }
+        if let Some(t) = self.latest_start() {
+            out["latest_start_at"] = json!(clock.fmt(t));
         }
         out
     }
@@ -723,7 +724,6 @@ impl DayPlan {
         let mut v = json!({
             "day": format!("{} to {}", clock.fmt(self.day_start), clock.fmt(clock.at_hour(clock.next_day_start(self.day_start), DAY_FROM_HOUR))),
             "night_from": clock.fmt(self.night_start),
-            "target_ml": self.target.round(),
             "night_expected_ml": self.night_expected.round(),
             "night_basis": if self.nights > 0 { format!("median of the last {} night(s)", self.nights) } else { "no night logged yet: its share of the hours".to_string() },
             "given_ml": self.given.round(),
@@ -733,7 +733,6 @@ impl DayPlan {
                 format!("75th percentile of {} bottle-only feeds in the last 2 days", self.max_from)
             } else { "a normal feed (too few bottle-only feeds in the last 2 days)".to_string() },
             "feeds_needed": self.feeds_needed,
-            "note": "feeds within 1.5 h of 07:00 or 23:00 count partly for the night and partly for the day",
         });
         if self.in_night {
             v["in_night"] = json!(true);
@@ -936,6 +935,21 @@ pub fn for_status(
 mod tests {
     use super::*;
 
+    /// The guidance as the tests read it: its JSON, the next feed's part of
+    /// `status`, and the numbers `status` shows elsewhere.
+    trait TestJson {
+        fn test_json(&self, clock: &Clock) -> Value;
+    }
+    impl TestJson for Guidance {
+        fn test_json(&self, clock: &Clock) -> Value {
+            let mut v = Guidance::to_json(self, clock);
+            v["next_feed"] = self.next_feed_json(clock);
+            v["per_feed_ml"] = json!(round5(self.per_feed));
+            v["vs_target_ml"] = json!((-self.shortfall).round());
+            v
+        }
+    }
+
     use crate::status::entry;
 
     #[test]
@@ -989,7 +1003,7 @@ mod tests {
                 entries: &es,
             },
         )
-        .to_json(&clock);
+        .test_json(&clock);
         assert_eq!(g["feeds_per_day"], 7.0);
         assert_eq!(g["next_feed"]["max_gap"], "3h26m", "24 h / 7");
         // Last feed 22:00 (k=11 → 2025-11-07 22:00); at 23:30 no pause warning yet.
@@ -1147,8 +1161,7 @@ mod tests {
                 entries: &es,
             },
         )
-        .to_json(&clock);
-        assert_eq!(g["last_24h"]["feeds"], 8);
+        .test_json(&clock);
         // The next feed after the last top-up (00:40) + the usual gap (3 h);
         // the NVK pause from the start of the feed (23:00 + 6 h).
         assert_eq!(
@@ -1348,7 +1361,7 @@ mod tests {
                 entries: &[],
             },
         )
-        .to_json(&clock);
+        .test_json(&clock);
         assert_eq!(g["day_of_life"], 3);
         assert_eq!(g["target_ml_per_day"], 280.0);
         assert_eq!(g["range_ml_per_day"], json!([240.0, 320.0]));
@@ -1377,13 +1390,12 @@ mod tests {
                 entries: &es,
             },
         )
-        .to_json(&clock);
+        .test_json(&clock);
         assert_eq!(g["feeds_per_day"], 8.0);
         assert_eq!(g["target_ml_per_day"], 607.0);
         assert_eq!(g["range_ml_per_day"], json!([552.0, 662.0]));
         assert_eq!(g["per_feed_ml"], 75.0);
-        assert_eq!(g["last_24h"]["bottle_ml"], 480.0);
-        assert_eq!(g["last_24h"]["vs_target_ml"], -127.0);
+        assert_eq!(g["vs_target_ml"], -127.0, "480 ml given");
         // She takes 60 ml a feed: ~364 ml to go after the night's ~153 and 90
         // since 07:00 is 6.07 feeds of at most 60: 6 (a little over a whole
         // number doesn't make one more), the first by 23:00 − 5 × 2 h.
@@ -1430,7 +1442,7 @@ mod tests {
                 entries: &es,
             },
         )
-        .to_json(&clock);
+        .test_json(&clock);
         assert_eq!(g["feeds_per_day"], 5.0);
         assert_eq!(g["minimum"]["max_pause"], "8h00m");
         // Middle of 150–180 ml/kg of 4 kg: 660; a normal feed 660 / 5 = 132,

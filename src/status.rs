@@ -177,23 +177,35 @@ impl Status {
             .filter(|e| e.attention_by & BY_USER != 0)
     }
 
-    /// As the `status` tool returns it.
+    /// As the `status` tool returns it: what holds now, each with its basis;
+    /// the fixed rules behind it are in the tool's description
+    /// (`crate::mcp`), not repeated on every call.
     pub fn to_json(&self, clock: &Clock, baby: &Baby) -> Value {
         let now = self.now;
         let since = |e: &Option<Entry>, extra: Option<Value>| since(e, clock, now, extra);
         let field = |e: &Option<Entry>, k: &str| e.as_ref().and_then(|e| e.fields.get(k).cloned());
-        let rel = |t: i64| {
+        let rel = |t: i64, ahead: &str, behind: &str| {
             if t >= now {
-                ("due_in", fmt_dur(t - now))
+                (ahead.to_string(), fmt_dur(t - now))
             } else {
-                ("overdue_by", fmt_dur(now - t))
+                (behind.to_string(), fmt_dur(now - t))
             }
         };
-        let next_feed = self.next_feed.map(|f| {
-            let (k, d) = rel(f.at);
-            json!({
-                "at": clock.fmt(f.at),
-                "basis": format!(
+        // The next feed, all in one: when (her rhythm, or earlier the day
+        // plan), when to start, how much, and by when at the latest.
+        let next_feed = self.feed_due().map(|at| {
+            let mut v = json!({"at": clock.fmt(at)});
+            let (k, d) = if self.prep_s > 0 {
+                let start = at - self.prep_s;
+                v["start_at"] = json!(clock.fmt(start));
+                v["prep"] = json!(fmt_dur(self.prep_s));
+                rel(start, "start_in", "start_overdue_by")
+            } else {
+                rel(at, "due_in", "overdue_by")
+            };
+            v[k] = json!(d);
+            if let Some(f) = self.next_feed {
+                v["basis"] = json!(format!(
                     "last feed + {} (a top-up within {} counts with its feed)",
                     match f.gap.cmp(&f.usual) {
                         std::cmp::Ordering::Less => format!("the longest gap the feeding plan allows ({}: the aim or the NVK minimum number of feeds; the median of the last {} feeds is {})", fmt_dur(f.gap), f.n, fmt_dur(f.usual)),
@@ -201,36 +213,57 @@ impl Status {
                         std::cmp::Ordering::Equal => format!("median gap ({}) of the last {} feeds", fmt_dur(f.gap), f.n),
                     },
                     fmt_dur(TOP_UP_WITHIN)
-                ),
-                k: d,
-            })
-        });
-        let feed_start = self.feed_due().map(|at| {
-            let start = at - self.prep_s;
-            let (k, d) = rel(start);
-            let mut v = json!({"at": clock.fmt(start), "prep": fmt_dur(self.prep_s), "feed_at": clock.fmt(at), k: d});
+                ));
+                if self.feed_by().is_some() {
+                    v["rhythm_at"] = json!(clock.fmt(f.at));
+                }
+            }
             if self.feed_by().is_some() {
-                v["why"] = json!("before her rhythm's estimate, to reach the day's total (feeding_guidance.day_plan)");
+                v["why"] = json!("before her rhythm's estimate (rhythm_at), to reach the day's total (feeding_guidance.day_plan)");
+            }
+            if let (Value::Object(m), Some(Value::Object(g))) =
+                (&mut v, self.guidance.as_ref().map(|g| g.next_feed_json(clock)))
+            {
+                m.extend(g);
             }
             v
         });
+        let last_feed = self.last_feed.as_ref().map(|e| {
+            let mut v = since(&self.last_feed, None);
+            v["text"] = json!(e.text);
+            v["fields"] = json!(e.fields);
+            v
+        });
+        let mut last_24h = totals_json(&self.last_24h);
+        if let Some(g) = &self.guidance {
+            last_24h["feeds_at_breast"] = json!(g.breast_24h);
+            last_24h["bottle_vs_target_ml"] = json!((-g.shortfall).round());
+        }
         let mut out = json!({
             "now": clock.fmt(now),
             "baby": baby.name,
-            "last_feed": since(&self.last_feed, self.last_feed.as_ref().map(|e| view(e, clock, &self.names))),
-            "next_feed_estimate": next_feed,
-            "next_feed_start": feed_start,
+            "last_feed": last_feed,
+            "next_feed": next_feed,
             "last_wet_diaper": since(&self.last_wet, None),
-            "wet_diaper_warning": self.wet_warning.as_ref().map(|w| json!({"wet_24h": w.wet, "minimum": w.minimum, "text": w.text})),
             "last_dirty_diaper": since(&self.last_dirty, field(&self.last_dirty, "stool_color")),
             "last_temperature": since(&self.last_temp, field(&self.last_temp, "temp_c")),
             "last_weight": since(&self.last_weight, field(&self.last_weight, "weight_g")),
-            "today": self.today,
-            "last_24h": self.last_24h,
-            "needs_attention": self.attention.iter().map(|e| view(e, clock, &self.names)).collect::<Vec<_>>(),
+            "today": totals_json(&self.today),
+            "last_24h": last_24h,
             "feeding_guidance": self.guidance.as_ref().map(|g| g.to_json(clock)),
-            "growth_note": "weight_percentile compares with the WHO Child Growth Standards (weight-for-age), which ignore the normal weight loss of the first days; weight_change_percentile compares the change since birth with newborns of the same delivery mode during the first month. References, not a diagnosis.",
         });
+        if let Some(w) = &self.wet_warning {
+            out["wet_diaper_warning"] =
+                json!({"wet_24h": w.wet, "minimum": w.minimum, "text": w.text});
+        }
+        if !self.attention.is_empty() {
+            out["needs_attention"] = json!(
+                self.attention
+                    .iter()
+                    .map(|e| view(e, clock, &self.names))
+                    .collect::<Vec<_>>()
+            );
+        }
         if let Some(b) = baby.birth {
             out["age"] = json!(fmt_dur(now - b));
         }
@@ -244,7 +277,14 @@ impl Status {
         {
             out["weight_vs_birth"] = json!(en::weight_vs_birth(w, baby.birth_weight_g));
             out["weight_percentile"] = baby.percentile_json(w, wt);
-            out["weight_change_percentile"] = baby.change_json(w, wt);
+            // The change itself is weight_vs_birth; the reference is in the
+            // tool's description.
+            let mut c = baby.change_json(w, wt);
+            if let Value::Object(m) = &mut c {
+                m.remove("percent_change");
+                m.remove("reference");
+            }
+            out["weight_change_percentile"] = c;
         }
         if let (Some(bw), Some(b)) = (baby.birth_weight_g, baby.birth) {
             out["birth_weight_percentile"] = baby.percentile_json(bw, b);
@@ -272,15 +312,16 @@ impl Status {
             }
         }
         out["bath"] = json!({
-            "goal": en::BATH_GOAL,
             "last": since(&bath.last, field(&bath.last, "bath")),
-            "last_any": since(&bath.last_any, field(&bath.last_any, "bath")),
             "due": due,
             "next_kind": bath.next_kind(),
         });
+        // A sponge wash since the last bath.
+        if bath.last_any.as_ref().map(|e| e.entry_id) != bath.last.as_ref().map(|e| e.entry_id) {
+            out["bath"]["last_any"] = since(&bath.last_any, field(&bath.last_any, "bath"));
+        }
         if let Some(v) = &self.vitamins {
             let mut j = json!({"from": clock.day(v.from), "remind_at": clock.fmt(v.remind_at),
-                               "rule": "vitamin K daily from day 8 until 12 weeks, not needed with at least 500 ml formula a day (judged on yesterday's total); vitamin D daily from day 8 until 4 years (RIVM)",
                                "to_give_today": v.to_give()});
             for x in v.all() {
                 j[x.key] = json!({"active": x.active, "until": clock.day(x.until - 1), "given_today": x.given_today, "last": since(&x.last, None)});
@@ -291,8 +332,7 @@ impl Status {
             out["vitamins"] = j;
         }
         if let Some(s) = &self.sleep {
-            let mut v = json!({"last": s.last, "last_at": clock.fmt(s.last_at), "feeds_since": s.feeds_since, "next": s.next,
-                               "note": "alternate the side the face is turned to after every feed; feeds since the last logged side are assumed to have alternated"});
+            let mut v = json!({"last": s.last, "last_at": clock.fmt(s.last_at), "feeds_since": s.feeds_since, "next": s.next});
             if s.feeds_since > 0 {
                 v["assumed_current"] = json!(s.current);
             }
@@ -303,6 +343,23 @@ impl Status {
         }
         out
     }
+}
+
+/// Totals for the `status` tool: without counts of 0, and without what
+/// follows from the rest (breast_min is left + right; wet only, dirty only
+/// and both from wet, dirty and diapers).
+fn totals_json(t: &Totals) -> Value {
+    let mut out = serde_json::Map::new();
+    if let Ok(Value::Object(m)) = serde_json::to_value(t) {
+        for (k, v) in m {
+            let derived =
+                ["breast_min", "wet_only", "dirty_only", "wet_and_dirty"].contains(&k.as_str());
+            if !derived && v.as_f64() != Some(0.0) {
+                out.insert(k, v);
+            }
+        }
+    }
+    Value::Object(out)
 }
 
 /// Why vitamin K is not needed today.
@@ -409,11 +466,12 @@ pub fn status(c: &Connection, clock: &Clock, baby: &Baby, now: i64) -> Result<St
 
     let last_weight = last(&has("weight_g"), "weight_g IS NOT NULL")?;
     let regained = match (baby.birth_weight_g, baby.birth) {
-        // Back at birth weight: the first weighing at or above it after birth.
+        // Back at birth weight: the first weighing at or above it after one
+        // below it (the weighing at birth itself doesn't count).
         (Some(bw), Some(b)) => Some(
             en::query(
                 c,
-                "deleted = 0 AND weight_g >= ?2 AND at > ?1 AND at <= ?3 ORDER BY at LIMIT 1",
+                "deleted = 0 AND weight_g >= ?2 AND at <= ?3 AND at > (SELECT MIN(at) FROM entry WHERE deleted = 0 AND weight_g < ?2 AND at > ?1) ORDER BY at LIMIT 1",
                 rusqlite::params![b, bw, until],
             )?
             .pop()

@@ -536,7 +536,6 @@ pub(crate) fn day_plus(clock: &Clock, t: i64, span: jiff::Span) -> i64 {
 
 /// Two baths a week, alternating with and without soap.
 pub const BATH_EVERY: i64 = 84 * 3600;
-pub const BATH_GOAL: &str = "two baths a week, alternating with and without soap: a bath is due on the day 3.5 days after the last one (a sponge wash doesn't count), of the other kind than the last; reminded at 18:00 that day, overdue once the day is over";
 /// The bath reminder: this hour on the day a bath is due.
 pub const BATH_REMIND_HOUR: i64 = 18;
 
@@ -836,6 +835,15 @@ pub mod tests {
             assert_eq!(s["last_dirty_diaper"]["value"], "yellow");
             assert_eq!(s["weight_vs_birth"], "-240 g (-6.2%)");
             assert_eq!(s["birth_weight_regained"]["regained"], false);
+            // The weighing at birth itself isn't "regained": only one at or
+            // above birth weight after one below it.
+            for (t, g) in [("2025-10-31 17:00", 3900), ("2025-11-08 09:00", 3910)] {
+                insert(c, u, &NewEntry { at: clock.parse(t, 0).unwrap(), duration_s: None, text: "weighed".into(),
+                    fields: fields(json!({"weight_g": g})), attention_by: 0, attention_why: None }, now).unwrap();
+            }
+            let r = |t: &str| crate::status::status_json(c, &clock, &baby, clock.parse(t, 0).unwrap()).unwrap()["birth_weight_regained"].clone();
+            assert_eq!(r("2025-11-06 12:00")["regained"], false, "the birth weighing doesn't count");
+            assert_eq!(r("2025-11-08 10:00"), json!({"regained": true, "on": "2025-11-08", "age_days": 7}));
             assert_eq!(s["sleep_facing"]["last"], "left");
             assert_eq!(s["sleep_facing"]["next"], "right");
             // Baths: with soap on 28 Oct 19:00 → 3.5 days on is 1 Nov, reminded at
@@ -885,8 +893,17 @@ pub mod tests {
             } else {
                 assert!(s["weight_percentile"].is_null(), "no table, no percentile");
             }
-            assert_eq!(s["next_feed_estimate"]["at"], "2025-11-06 12:00");
-            assert_eq!(s["next_feed_estimate"]["due_in"], "0m");
+            // The day plan wants it earlier than her rhythm (12:00).
+            assert_eq!((s["next_feed"]["at"].as_str(), s["next_feed"]["rhythm_at"].as_str(), s["next_feed"]["overdue_by"].as_str()),
+                       (Some("2025-11-06 11:00"), Some("2025-11-06 12:00"), Some("1h00m")), "{}", s["next_feed"]);
+            assert!(s["next_feed"]["why"].is_string() && s["next_feed"]["amount_ml"] == 75.0 && s["next_feed"]["latest_at"] == "2025-11-06 15:00");
+            assert!(s["next_feed"]["basis"].as_str().unwrap().starts_with("last feed + "));
+            // Streamlined: the last feed's own text, no fixed rules (they're in
+            // the tool's description), no counts of 0, one last_24h.
+            assert!(s["last_feed"]["text"].is_string() && s["last_feed"]["value"].is_null());
+            assert!(s["growth_note"].is_null() && s["bath"]["goal"].is_null() && s["next_feed_estimate"].is_null());
+            assert!(s["last_24h"].as_object().unwrap().values().all(|v| v.as_f64() != Some(0.0)), "{}", s["last_24h"]);
+            assert!(s["feeding_guidance"]["last_24h"].is_null() && s["feeding_guidance"]["note"].is_null());
             // Diapers are checked at feeds; they aren't predicted.
             assert!(s.get("next_wet_diaper_estimate").is_none() && s.get("next_dirty_diaper_estimate").is_none());
             let d = stats(c, &clock, &baby, clock.date_start("2025-11-05").unwrap(), now).unwrap();
