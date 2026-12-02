@@ -544,10 +544,11 @@ if ($('viewas')) {
   $('viewas').onchange = (e) => { location.href = e.target.value === 'viewer' ? '/charts?as=viewer' : '/charts'; };
 }
 
-// Charts (/charts): drawn from /api/charts (since birth). Each chart
-// scrolls sideways through time, starting at today, and zooms with its own
-// − and + (remembered on the device); zoomed out far, bars are per week or
-// month. The vertical scale fits what is in view once scrolling stops.
+// Charts (/charts): drawn from /api/charts (since birth). The charts share
+// one time axis: they scroll sideways together, starting at today, and zoom
+// together with − and + on any of them (remembered on the device); zoomed
+// out far, bars are per week or month. Each chart's vertical scale fits what
+// is in view once scrolling stops.
 // Tapping a bar, day or weighing (hovering with a mouse) marks it in every
 // chart, with each chart's numbers for it underneath.
 let liveRefresh = null; // set by a page that refetches instead of reloading
@@ -651,7 +652,7 @@ if ($('charts')) (() => {
     const bucketOf = (z) => got(bucketFor(z)) ? bucketFor(z) : 'day';
     const proj = (p) => projection && p.partial && p === data.periods[data.periods.length - 1] ? projection : null;
     return {
-      key, title, H, zoom: 14, domain: span, ticks: dateTicks,
+      key, title, H, domain: span, ticks: dateTicks,
       bucket: (z) => bucketFor(z),
       fit(v0, v1, z) {
         const vis = periods(z).filter((p) => overlaps(p, v0, v1));
@@ -712,7 +713,7 @@ if ($('charts')) (() => {
     if (!ts.length) return null;
     const H = 170, bottom = H - BOTTOM, top = 8;
     return {
-      key: 'temp', title: '🌡️ Temperature', H, zoom: 14, domain: span, ticks: dateTicks, dayHits: true,
+      key: 'temp', title: '🌡️ Temperature', H, domain: span, ticks: dateTicks, dayHits: true,
       fit(v0, v1) {
         const vis = ts.filter(([t]) => t >= v0 && t < v1);
         let [lo, hi] = vis.reduce(([a, b], [, v]) => [Math.min(a, v - 0.2), Math.max(b, v + 0.2)], [TEMP[0] - 0.5, TEMP[1] + 0.5]);
@@ -782,8 +783,8 @@ if ($('charts')) (() => {
     const [p3, p15, p50, p85, p97] = [0, 1, 2, 3, 4].map(curve);
     const H = 200, bottom = H - BOTTOM, top = 8;
     return {
-      key: 'growth', title: '⚖️ Growth', H, zoom: Infinity, ticks: ageTicks, dayHits: true,
-      domain: () => [start(data.from), next(data.to) + 86400],
+      key: 'growth', title: '⚖️ Growth', H, ticks: ageTicks, dayHits: true,
+      domain: span,
       fit(v0, v1) {
         const ys = [...nearView(pts, v0, v1), ...p3.filter(([t]) => t >= v0 - 86400 && t <= v1 + 86400), ...p97.filter(([t]) => t >= v0 - 86400 && t <= v1 + 86400)].map((p) => p[1]);
         const range = Math.max(...ys) - Math.min(...ys), pad = Math.max(range * 0.08, 50);
@@ -820,7 +821,7 @@ if ($('charts')) (() => {
     const col = (k) => c.ages.map((d, j) => [b + d * 86400, c.percent[k][j]]);
     const H = 200, bottom = H - BOTTOM, top = 8;
     return {
-      key: 'change', title: '📉 Weight change since birth', H, zoom: Infinity, ticks: ageTicks, dayHits: true,
+      key: 'change', title: '📉 Weight change since birth', H, ticks: ageTicks, dayHits: true,
       domain: () => [start(data.from), end],
       fit(v0, v1) {
         const ys = [...nearView(pts, v0, v1).map((p) => p[1]),
@@ -858,7 +859,7 @@ if ($('charts')) (() => {
     const topH = 120, gap = 24, botH = 80, H = topH + gap + botH + BOTTOM, y0 = topH + gap;
     const mid = (d) => (start(d.date) + next(d.date)) / 2;
     return {
-      key: 'perkg', title: '⚖️🍼 Per kg', H, zoom: 14, domain: span, ticks: dateTicks, dayHits: true,
+      key: 'perkg', title: '⚖️🍼 Per kg', H, domain: span, ticks: dateTicks, dayHits: true,
       fit(v0, v1) {
         const vis = days.filter((d) => mid(d) >= v0 && mid(d) < v1);
         const nice = (v, step) => Math.max(Math.ceil(v / step) * step, step);
@@ -943,11 +944,12 @@ if ($('charts')) (() => {
     ].filter(Boolean);
   }
 
-  // Zoom: days in view, per chart, remembered on the device.
-  function zoomOf(spec) {
-    const z = Number(localStorage.getItem('chartZoom:' + spec.key));
-    return ZOOMS.includes(z) ? z : spec.zoom;
-  }
+  // Zoom: days in view, for all charts, remembered on the device.
+  let zoom = Number(localStorage.getItem('chartZoom'));
+  if (!ZOOMS.includes(zoom)) zoom = 14;
+  // The chart the others follow when scrolled (the one last touched).
+  let leader = null;
+  const ref = () => charts.find((c) => c.spec.domain === span) || charts[0];
   // Where a chart looks: null at the right end (today), else a moment at a
   // fraction of the width.
   function anchorOf(c) {
@@ -960,7 +962,7 @@ if ($('charts')) (() => {
     if (!vw) return;
     const [t0, t1] = c.spec.domain();
     const days = Math.max((t1 - t0) / 86400, 1);
-    const z = Math.min(c.zoom, days), ppd = vw / z, W = Math.max(vw, days * ppd);
+    const z = Math.min(zoom, days), ppd = vw / z, W = Math.max(vw, days * ppd);
     c.z = z; // the days actually in view
     const x = (t) => (t - t0) / 86400 * ppd, at = (px) => t0 + px / ppd * 86400;
     const left = anchor ? Math.min(Math.max(x(anchor.t) - anchor.frac * vw, 0), W - vw) : W - vw;
@@ -991,8 +993,9 @@ if ($('charts')) (() => {
     s.scrollLeft = left;
     c.ctx = ctx;
     c.fitKey = fit.key;
-    c.card.querySelector('[data-z="-1"]').disabled = c.zoom >= days;
-    c.card.querySelector('[data-z="1"]').disabled = c.zoom <= ZOOMS[0];
+    const all = (span()[1] - span()[0]) / 86400;
+    c.card.querySelector('[data-z="-1"]').disabled = zoom >= all;
+    c.card.querySelector('[data-z="1"]').disabled = zoom <= ZOOMS[0];
     mark(c);
   }
   // After scrolling: fit the scale to what is in view now.
@@ -1004,7 +1007,7 @@ if ($('charts')) (() => {
   }
 
   function build() {
-    const keep = Object.fromEntries(charts.map((c) => [c.spec.key, anchorOf(c)]));
+    const keep = charts.length ? anchorOf(ref()) : null;
     const list = specs();
     let html = data.viewer ? '<p class="mut">Up to and including yesterday.</p>' : '';
     for (const sp of list) {
@@ -1014,28 +1017,41 @@ if ($('charts')) (() => {
     root.innerHTML = html;
     charts = list.map((sp) => {
       const card = root.querySelector(`.chart[data-key="${sp.key}"]`);
-      const c = {spec: sp, card, scroll: card.querySelector('.scroll'), axis: card.querySelector('.yaxis'), over: card.querySelector('.over'), zoom: zoomOf(sp)};
-      let timer = null;
-      c.scroll.addEventListener('scroll', () => { clearTimeout(timer); timer = setTimeout(() => settled(c), 150); }, {passive: true});
+      const c = {spec: sp, card, scroll: card.querySelector('.scroll'), axis: card.querySelector('.yaxis'), over: card.querySelector('.over')};
+      for (const ev of ['pointerdown', 'touchstart', 'wheel']) c.scroll.addEventListener(ev, () => { leader = c; }, {passive: true});
+      c.scroll.addEventListener('scroll', () => follow(c), {passive: true});
       return c;
     });
-    for (const c of charts) paint(c, keep[c.spec.key] || null);
+    for (const c of charts) paint(c, keep);
     showPick();
   }
-  function repaintAll() { for (const c of charts) paint(c, anchorOf(c)); }
+  function repaintAll() {
+    const anchor = charts.length ? anchorOf(ref()) : null;
+    for (const c of charts) paint(c, anchor);
+  }
+  // Scrolling one chart scrolls the others to the same moment; once it
+  // stops, each fits its scale to what is in view.
+  let settleTimer = null;
+  function follow(c) {
+    if (c === leader && c.ctx) {
+      const t = c.ctx.at(c.scroll.scrollLeft);
+      for (const o of charts) if (o !== c && o.ctx) o.scroll.scrollLeft = o.ctx.x(t);
+    }
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(() => { for (const o of charts) settled(o); }, 150);
+  }
 
   root.addEventListener('click', (e) => {
     const zb = e.target.closest('[data-z]');
     if (zb) {
-      const c = charts.find((q) => q.card.contains(zb));
-      const days = (c.spec.domain()[1] - c.spec.domain()[0]) / 86400;
-      const cur = Math.min(c.zoom, days);
+      const days = (span()[1] - span()[0]) / 86400;
+      const cur = Math.min(zoom, days);
       const z = Number(zb.dataset.z) > 0 ? [...ZOOMS].reverse().find((v) => v < cur) : ZOOMS.find((v) => v > cur);
       if (!z) return;
-      const anchor = anchorOf(c);
-      c.zoom = z;
-      localStorage.setItem('chartZoom:' + c.spec.key, String(z));
-      paint(c, anchor);
+      const anchor = anchorOf(ref());
+      zoom = z;
+      localStorage.setItem('chartZoom', String(z));
+      for (const c of charts) paint(c, anchor);
       showPick();
       return;
     }
