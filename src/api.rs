@@ -214,11 +214,11 @@ pub fn chart_data(
                 "grams": WHO_LINES.iter().map(|p| ages.iter().map(|d| table.grams_at_percentile(sex, *d, *p).map(|g| g.round())).collect::<Vec<_>>()).collect::<Vec<_>>(),
             });
         }
-        // The change since birth against the reference: over the first
-        // month, and a week after it.
+        // The change since birth against the reference: when the window
+        // starts in its first month.
         if let (Some(d), Some(table)) = (baby.delivery, &baby.change) {
             let span = table.max_day(d);
-            if age <= span + 7.0 {
+            if (from - b) as f64 / 86400.0 <= span {
                 let ages: Vec<f64> = (0..=(span * 4.0) as i64).map(|i| i as f64 / 4.0).collect();
                 let rows: Vec<Vec<f64>> = ages.iter().filter_map(|x| table.at(d, *x)).collect();
                 out["change"] = json!({

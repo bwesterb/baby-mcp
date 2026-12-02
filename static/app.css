@@ -57,7 +57,5 @@ footer{position:relative}footer .viewas{position:absolute;right:2px;top:50%;tran
 table.week a{color:var(--acc);text-decoration:none}
 svg .band{fill:currentColor;opacity:.12}
 .chart .hit{cursor:pointer}.chart .pick-col{fill:var(--acc);opacity:.14}.chart circle.on{stroke:var(--fg);stroke-width:2;r:5}.chart .pick{min-height:1.4em;margin:4px 0 2px;font-size:14px}
-.range{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.range button{padding:4px 10px;border-radius:999px}.range button[aria-pressed=true]{background:var(--acc);color:var(--card);border-color:var(--acc)}
-.win{display:flex;align-items:center;gap:8px;margin:0 0 12px}.win button{padding:4px 12px;border-radius:999px}.win button:disabled{opacity:.35;cursor:default}.win span{min-width:0;color:var(--mut);font-size:14px}.chart svg{touch-action:pan-y}
-.chart .ghost-bar{fill:currentColor;opacity:.08}.chart .ghost-top{stroke:currentColor;stroke-opacity:.45;stroke-width:1.5}.win .cmp[aria-pressed=true]{background:var(--acc);color:var(--card);border-color:var(--acc)}.win .drill{margin-left:auto}.win .drill[hidden]+.cmp{margin-left:auto}
-.chart-nav{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0 2px;margin:-8px 0 4px}.chart-nav .range,.chart-nav .win{margin-bottom:6px}
+.chart-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.chart-head h2{margin:0}.zoom{display:flex;gap:4px;flex:none}.zoom button{padding:0;width:32px;height:28px;border-radius:999px;line-height:1}.zoom button:disabled{opacity:.3;cursor:default}
+.plot{position:relative;display:flex;margin-top:8px}.plot .yaxis{flex:none}.plot .scroll{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}.plot .scroll::-webkit-scrollbar{display:none}.plot .scroll svg{display:block}.plot .over{position:absolute;left:40px;top:0;width:calc(100% - 40px);pointer-events:none}
