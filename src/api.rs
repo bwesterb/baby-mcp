@@ -85,7 +85,9 @@ pub async fn charts(
     };
     let birth = baby.birth.unwrap_or(from);
     let res = app.db.run(|c| {
-        en::list(c, birth.min(from - en::NIGHT_LOOKBACK), to, false)
+        // Up to now, not just the window's end: the weighings after it
+        // carry the weight line and the last days' growth to its edge.
+        en::list(c, birth.min(from - en::NIGHT_LOOKBACK), t + 1, false)
             .map(|all| chart_data(clock, &baby, &all, t, from, to, bucket, viewer))
     });
     match res {
@@ -103,7 +105,7 @@ pub async fn charts(
 
 /// The charts' data for `[from, to)` (day starts; `to` at most `t + 1`) as
 /// of `t`, from `all`: the entries since birth (and the night before
-/// `from`), oldest first.
+/// `from`) up to `t`, oldest first.
 #[allow(clippy::too_many_arguments)]
 pub fn chart_data(
     clock: &Clock,
@@ -119,7 +121,8 @@ pub fn chart_data(
     let today = clock.day(if viewer { t + 1 } else { t });
     let birth = baby.birth;
     let since_birth = &all[all.partition_point(|e| birth.is_some_and(|b| e.at < b))..];
-    let days = en::stats_of(clock, baby, all, from, to);
+    let window = &all[..all.partition_point(|e| e.at < to)];
+    let days = en::stats_of(clock, baby, window, from, to);
     // The daily target of each day, from the weight and day of life then.
     let targets: Vec<Option<(f64, f64)>> = match (birth, baby.birth_weight_g) {
         (Some(b), Some(bw)) => {
@@ -179,7 +182,7 @@ pub fn chart_data(
         // baseline fitted over the last FIT_DAYS days at least, so a short
         // window doesn't change it.
         let n = days.len().max(FIT_DAYS);
-        let all_days = crate::feeding::per_kg_days(clock, b, bw, since_birth, (to - 1).min(t), n);
+        let all_days = crate::feeding::per_kg_days(clock, b, bw, since_birth, to.min(t), n);
         let fit = match crate::feeding::fit(&all_days[all_days.len().saturating_sub(FIT_DAYS)..]) {
             Ok(f) => {
                 json!({"baseline": f.baseline.round(), "cost": (f.cost * 10.0).round() / 10.0, "days": f.days})
@@ -336,6 +339,18 @@ mod tests {
         if baby.growth.is_some() {
             assert!(v["who"]["grams"][2].as_array().unwrap().len() >= 60);
         }
+        // An early window: the weighings after it still come along, and
+        // its last days' growth (between weighings around its end).
+        let (f2, t2) = (at("2025-10-10 00:00"), at("2025-10-17 00:00"));
+        let v = chart_data(&clock, &baby, &all, t, f2, t2, Bucket::Day, false);
+        assert_eq!(v["weights"].as_array().unwrap().len(), 9);
+        assert_eq!(v["periods"].as_array().unwrap().len(), 7);
+        let pk = v["per_kg"]["days"].as_array().unwrap();
+        assert!(
+            pk.last()
+                .is_some_and(|d| d["date"] == "2025-10-16" && d["growth"].is_number()),
+            "{pk:?}"
+        );
         // A viewer: no projection.
         let v = chart_data(
             &clock,
