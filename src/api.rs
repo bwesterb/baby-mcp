@@ -318,13 +318,14 @@ mod tests {
             v["per_kg"]
         );
         assert!(v["per_kg"]["fit"].is_object());
+        // The WHO and weight-change tables aren't in the repository.
         let w = &v["weights"][8];
-        assert!(
-            w["g"].is_number() && w["who"].is_string() && w["change"].is_number(),
-            "{w}"
-        );
+        assert!(w["g"].is_number() && w["change"].is_number(), "{w}");
+        assert_eq!(w["who"].is_string(), baby.growth.is_some(), "{w}");
         assert!(v["change"].is_null(), "day 59: past the first month");
-        assert!(v["who"]["grams"][2].as_array().unwrap().len() >= 60);
+        if baby.growth.is_some() {
+            assert!(v["who"]["grams"][2].as_array().unwrap().len() >= 60);
+        }
         // A viewer: no projection.
         let v = chart_data(
             &clock,
