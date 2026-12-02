@@ -559,7 +559,7 @@ if ($('charts')) (() => {
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-  const ZOOMS = [3, 7, 14, 31, 91, 182, 365, 730, 1461]; // days in view
+  const ZOOMS = [7, 14, 31, 91, 182, 365, 730, 1461]; // days in view
   const AXIS = 40, BOTTOM = 18; // the fixed scale on the left; the date labels
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
   const f = (v) => v.toFixed(1);
