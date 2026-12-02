@@ -57,3 +57,4 @@ footer{position:relative}footer .viewas{position:absolute;right:2px;top:50%;tran
 table.week a{color:var(--acc);text-decoration:none}
 svg .band{fill:currentColor;opacity:.12}
 .chart .hit{cursor:pointer}.chart .pick-col{fill:var(--acc);opacity:.14}.chart circle.on{stroke:var(--fg);stroke-width:2;r:5}.chart .pick{min-height:1.4em;margin:4px 0 2px;font-size:14px}
+.range{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.range button{padding:4px 10px;border-radius:999px}.range button[aria-pressed=true]{background:var(--acc);color:var(--card);border-color:var(--acc)}

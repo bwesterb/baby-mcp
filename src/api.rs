@@ -19,7 +19,7 @@ const MAX_DAYS: i64 = 5 * 366;
 /// The WHO percentile lines drawn on the weight chart.
 const WHO_LINES: [f64; 5] = [3.0, 15.0, 50.0, 85.0, 97.0];
 
-/// `GET /api/charts?from=YYYY-MM-DD&to=YYYY-MM-DD[&bucket=day|week|month]`:
+/// `GET /api/charts?from=YYYY-MM-DD|birth&to=YYYY-MM-DD[&bucket=day|week|month]`:
 /// both days included, by default the last 14 days; the bucket by default
 /// from the window's length (at most about 60 bars). A viewer (or a parent
 /// with `as=viewer`) gets complete days only, up to yesterday.
@@ -51,7 +51,13 @@ pub async fn charts(
         },
         None => t + 1,
     };
-    let from = match q.get("from") {
+    let baby = app.baby();
+    let from = match q.get("from").map(String::as_str) {
+        // Since birth (the last 14 days when it isn't known).
+        Some("birth") => match baby.birth {
+            Some(b) => clock.day_start(b).min(to - 1),
+            None => crate::web::add_days(clock, to - 1, -13),
+        },
         Some(d) => match clock.date_start(d) {
             Ok(s) => s,
             Err(e) => return bad(e),
@@ -72,7 +78,6 @@ pub async fn charts(
         },
         None => Bucket::for_days(days),
     };
-    let baby = app.baby();
     let birth = baby.birth.unwrap_or(from);
     let res = app.db.run(|c| {
         en::list(c, birth.min(from - en::NIGHT_LOOKBACK), to, false)

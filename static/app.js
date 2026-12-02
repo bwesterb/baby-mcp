@@ -582,6 +582,33 @@ if ($('charts')) (() => {
     return `<line x1="${f(x)}" x2="${f(x)}" y1="${top}" y2="${bottom}" class="chart-today"/><text x="${f(x + dx)}" y="${top + 10}" text-anchor="${end ? 'end' : 'start'}" class="chart-today-l">today</text>`;
   }
 
+  // The window: the last 2 weeks, month or 3 months, or since birth;
+  // remembered on this device.
+  const RANGES = [['14', '2 weeks'], ['31', '1 month'], ['91', '3 months'], ['birth', 'since birth']];
+  let range = localStorage.getItem('chartsRange') || '14';
+  if (!RANGES.some(([k]) => k === range)) range = '14';
+  const bar = document.createElement('div');
+  bar.className = 'range';
+  bar.innerHTML = RANGES.map(([k, l]) => `<button type="button" data-range="${k}">${l}</button>`).join('');
+  root.before(bar);
+  const pressed = () => { for (const b of bar.children) b.setAttribute('aria-pressed', String(b.dataset.range === range)); };
+  pressed();
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-range]');
+    if (!b || b.dataset.range === range) return;
+    range = b.dataset.range;
+    localStorage.setItem('chartsRange', range);
+    pressed();
+    load();
+  });
+  function query() {
+    const q = new URLSearchParams();
+    if (range === 'birth') q.set('from', 'birth');
+    else { const t = new Date(); t.setDate(t.getDate() - Number(range) + 1); q.set('from', iso(t)); }
+    if (root.dataset.as === 'viewer') q.set('as', 'viewer');
+    return '?' + q;
+  }
+
   let data = null;
   let pinned = null, hover = null; // {a, b}: the first and last date picked; at: a weighing
   let charts = [];
@@ -985,7 +1012,7 @@ if ($('charts')) (() => {
 
   async function load() {
     try {
-      const r = await fetch('/api/charts' + (root.dataset.as === 'viewer' ? '?as=viewer' : ''), {cache: 'no-store'});
+      const r = await fetch('/api/charts' + query(), {cache: 'no-store'});
       if (r.status === 401) { location.reload(); return; }
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);

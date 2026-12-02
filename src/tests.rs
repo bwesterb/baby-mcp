@@ -1573,6 +1573,12 @@ async fn viewer_sees_only_charts() {
     );
     let r = send(&t, api("/api/charts?from=2020-01-01", true)).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST, "too long: {}", r.body);
+    let r = send(&t, api("/api/charts?from=birth", true)).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        r.status == StatusCode::OK && v["periods"].as_array().is_some_and(|p| !p.is_empty()),
+        "{v}"
+    );
     let r = send(&t, api("/api/charts?bucket=year", true)).await;
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     assert_eq!(
