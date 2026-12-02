@@ -455,7 +455,14 @@ async fn oauth_and_mcp() {
     assert_eq!(v["today"]["total_ml"], 80.0);
     assert_eq!(v["today"]["wet"], 2);
     let (_, v) = tool(&t, &access, "stats", json!({})).await;
-    assert_eq!(v["days"].as_array().unwrap().len(), 7);
+    assert_eq!(v["bucket"], "day");
+    assert_eq!(v["periods"].as_array().unwrap().len(), 7);
+    let (_, v) = tool(&t, &access, "stats", json!({"bucket": "week"})).await;
+    let weeks = v["periods"].as_array().unwrap();
+    assert!(
+        (1..=2).contains(&weeks.len()) && weeks.iter().all(|w| w["until"].is_string()),
+        "{v}"
+    );
     // entries: capped, with where to continue.
     let (_, v) = tool(&t, &access, "entries", json!({"limit": 1})).await;
     assert_eq!(
@@ -1566,6 +1573,36 @@ async fn viewer_sees_only_charts() {
         !pv.body.contains("expected by midnight") && !pv.body.contains(r#"href="/day""#),
         "{}",
         pv.body
+    );
+    // The charts' data: a parent gets today with its projection, a preview
+    // as a viewer up to yesterday; nobody without a session.
+    let api = |path: &str, cookie: bool| {
+        let mut r = get(path);
+        if cookie {
+            r = r.header(header::COOKIE, &t.cookie);
+        }
+        r.body(Body::empty()).unwrap()
+    };
+    let r = send(&t, api("/api/charts", true)).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert_eq!(v["bucket"], "day", "{v}");
+    assert!(
+        v["projection"]["total_ml"].is_number() && v["periods"].as_array().unwrap().len() == 14,
+        "{v}"
+    );
+    let r = send(&t, api("/api/charts?as=viewer", true)).await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        v["projection"].is_null() && v["viewer"] == true && v["to"] != v["today"],
+        "{v}"
+    );
+    let r = send(&t, api("/api/charts?from=2020-01-01", true)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "too long: {}", r.body);
+    let r = send(&t, api("/api/charts?bucket=year", true)).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        send(&t, api("/api/charts", false)).await.status,
+        StatusCode::UNAUTHORIZED
     );
     // The user becomes a viewer (say a grandparent).
     t.app

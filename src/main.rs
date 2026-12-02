@@ -2,6 +2,7 @@
 //! See DESIGN.md.
 
 mod admin;
+mod api;
 mod app;
 mod auth;
 mod config;
@@ -14,6 +15,7 @@ mod import;
 mod mcp;
 mod notifications;
 mod notify;
+mod periods;
 mod push;
 mod registry;
 mod status;
@@ -54,6 +56,7 @@ pub fn router(app: Arc<app::App>) -> Router {
         .route("/timeline", get(web::timeline_day))
         .route("/events", get(web::events))
         .route("/charts", get(web::charts))
+        .route("/api/charts", get(api::charts))
         .route("/entry/{id}", get(web::entry_page))
         .route("/add", get(web::add_page).post(web::add))
         .route("/app.css", get(html::css))

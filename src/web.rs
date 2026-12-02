@@ -1509,7 +1509,7 @@ pub async fn status(
 }
 
 /// The start of the day `n` days after the day of `t`.
-fn add_days(clock: &crate::time::Clock, t: i64, n: i64) -> i64 {
+pub(crate) fn add_days(clock: &crate::time::Clock, t: i64, n: i64) -> i64 {
     en::day_plus(clock, t, jiff::Span::new().days(n))
 }
 
@@ -2045,7 +2045,7 @@ fn night_chart(days: &[DayStats]) -> String {
 
 /// Today's value so far plus the last 24 hours' total scaled to the part of
 /// the day still to come (`rest`, 0–1).
-fn expected_by_midnight(so_far: f64, last_24h: f64, rest: f64) -> f64 {
+pub(crate) fn expected_by_midnight(so_far: f64, last_24h: f64, rest: f64) -> f64 {
     so_far + last_24h * rest.clamp(0.0, 1.0)
 }
 

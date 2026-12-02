@@ -135,11 +135,12 @@ fn tools(tz: &str) -> Value {
         {"name": "status", "title": "Current status",
          "description": status_description(),
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
-        {"name": "stats", "title": "Per-day statistics",
-         "description": "Per local day: feeds, bottle ml by kind, breast minutes, diapers, spit-ups, temperature range, weight vs birth and WHO percentile, the longest gap between feeds the night before.",
+        {"name": "stats", "title": "Statistics",
+         "description": "Per local day, week or month: feeds, bottle ml by kind, breast minutes, diapers, spit-ups, temperatures, weight, longest night gap. Weeks, months: per-day averages of complete days.",
          "inputSchema": {"type": "object", "properties": {
             "from": {"type": "string", "description": "YYYY-MM-DD, default 7 days ago"},
-            "to": {"type": "string", "description": "YYYY-MM-DD (inclusive), default today"}}},
+            "to": {"type": "string", "description": "YYYY-MM-DD (inclusive), default today"},
+            "bucket": {"enum": ["day", "week", "month"]}}},
          "annotations": {"readOnlyHint": true}},
         {"name": "fields", "title": "Field registry", "description": "The structured fields entries can have, with types, units and allowed values.",
          "inputSchema": {"type": "object", "properties": {}}, "annotations": {"readOnlyHint": true}},
@@ -482,11 +483,21 @@ fn call(app: &App, user: i64, name: &str, a: &Value) -> Result<Value, String> {
                 Some(d) => clock.next_day_start(clock.date_start(d)?),
                 None => t + 1,
             };
-            if to - from > 400 * 86400 {
-                return Err("range too long; at most about a year".into());
+            let bucket = crate::periods::Bucket::parse(a["bucket"].as_str().unwrap_or("day"))?;
+            let max_days = if bucket == crate::periods::Bucket::Day {
+                400
+            } else {
+                5 * 366
+            };
+            if to - from > max_days * 86400 {
+                return Err(format!(
+                    "range too long for {} buckets; at most {max_days} days",
+                    bucket.name()
+                ));
             }
             let days = app.db.run(|c| en::stats(c, clock, &app.baby(), from, to))?;
-            Ok(json!({"days": days}))
+            let periods = crate::periods::aggregate(&days, &[], bucket, &clock.day(t));
+            Ok(json!({"bucket": bucket.name(), "periods": periods}))
         }
         "fields" => Ok(
             json!({"fields": FIELDS.iter().map(|f| f.describe()).collect::<Vec<_>>(),

@@ -1,0 +1,301 @@
+//! JSON for the pages' scripts. `/api/charts`: the charts' data for a
+//! window, per day, week or month (`crate::periods`, as the `stats` tool).
+
+use crate::app::App;
+use crate::auth::session_user;
+use crate::entries::{self as en, Baby, Entry};
+use crate::periods::{self, Bucket};
+use crate::time::{Clock, now};
+use axum::Json;
+use axum::extract::{Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The longest window (about five years).
+const MAX_DAYS: i64 = 5 * 366;
+/// The WHO percentile lines drawn on the weight chart.
+const WHO_LINES: [f64; 5] = [3.0, 15.0, 50.0, 85.0, 97.0];
+
+/// `GET /api/charts?from=YYYY-MM-DD&to=YYYY-MM-DD[&bucket=day|week|month]`:
+/// both days included, by default the last 14 days; the bucket by default
+/// from the window's length (at most about 60 bars). A viewer (or a parent
+/// with `as=viewer`) gets complete days only, up to yesterday.
+pub async fn charts(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let Some(user) = session_user(&app, &headers) else {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "not logged in"})),
+        )
+            .into_response();
+    };
+    let viewer = user.viewer || q.get("as").map(String::as_str) == Some("viewer");
+    let clock = &app.clock;
+    let real_now = now();
+    let t = if viewer {
+        clock.day_start(real_now) - 1
+    } else {
+        real_now
+    };
+    let bad = |e: String| (StatusCode::BAD_REQUEST, Json(json!({"error": e}))).into_response();
+    let to = match q.get("to") {
+        Some(d) => match clock.date_start(d) {
+            Ok(s) => clock.next_day_start(s).min(t + 1),
+            Err(e) => return bad(e),
+        },
+        None => t + 1,
+    };
+    let from = match q.get("from") {
+        Some(d) => match clock.date_start(d) {
+            Ok(s) => s,
+            Err(e) => return bad(e),
+        },
+        None => crate::web::add_days(clock, to - 1, -13),
+    };
+    if from >= to {
+        return bad("from must be before to".into());
+    }
+    let days = (to - from + 3600) / 86400;
+    if days > MAX_DAYS {
+        return bad(format!("at most {MAX_DAYS} days"));
+    }
+    let bucket = match q.get("bucket") {
+        Some(b) => match Bucket::parse(b) {
+            Ok(b) => b,
+            Err(e) => return bad(e),
+        },
+        None => Bucket::for_days(days),
+    };
+    let baby = app.baby();
+    let birth = baby.birth.unwrap_or(from);
+    let res = app.db.run(|c| {
+        en::list(c, birth.min(from - en::NIGHT_LOOKBACK), to, false)
+            .map(|all| chart_data(clock, &baby, &all, t, from, to, bucket, viewer))
+    });
+    match res {
+        Ok(v) => {
+            let mut r = Json(v).into_response();
+            r.headers_mut().insert(
+                axum::http::header::CACHE_CONTROL,
+                axum::http::HeaderValue::from_static("no-store"),
+            );
+            r
+        }
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error": e}))).into_response(),
+    }
+}
+
+/// The charts' data for `[from, to)` (day starts; `to` at most `t + 1`) as
+/// of `t`, from `all`: the entries since birth (and the night before
+/// `from`), oldest first.
+#[allow(clippy::too_many_arguments)]
+pub fn chart_data(
+    clock: &Clock,
+    baby: &Baby,
+    all: &[Entry],
+    t: i64,
+    from: i64,
+    to: i64,
+    bucket: Bucket,
+    viewer: bool,
+) -> Value {
+    // The day still running: for a viewer `t` is the end of yesterday.
+    let today = clock.day(if viewer { t + 1 } else { t });
+    let birth = baby.birth;
+    let since_birth = &all[all.partition_point(|e| birth.is_some_and(|b| e.at < b))..];
+    let days = en::stats_of(clock, baby, all, from, to);
+    // The daily target of each day, from the weight and day of life then.
+    let targets: Vec<Option<(f64, f64)>> = match (birth, baby.birth_weight_g) {
+        (Some(b), Some(bw)) => {
+            let weighings = crate::feeding::weighings(b, bw, since_birth);
+            days.iter()
+                .map(|d| {
+                    crate::feeding::target_band(
+                        clock,
+                        b,
+                        bw,
+                        &weighings,
+                        clock.date_start(&d.date).ok()?,
+                        baby.aim_feeds_per_day,
+                    )
+                })
+                .collect()
+        }
+        _ => vec![],
+    };
+    let mut out = json!({
+        "now": t,
+        "today": today,
+        "viewer": viewer,
+        "from": clock.day(from),
+        "to": clock.day(to - 1),
+        "bucket": bucket.name(),
+        "periods": periods::aggregate(&days, &targets, bucket, &today),
+        "weights": since_birth.iter().filter_map(|e| Some(json!([e.at, e.num("weight_g")?]))).collect::<Vec<_>>(),
+        "temps": all.iter().filter(|e| e.at >= from && e.at < to).filter_map(|e| Some(json!([e.at, e.num("temp_c")?]))).collect::<Vec<_>>(),
+    });
+    // Today's expected totals by midnight (days only, not for a viewer):
+    // so far today + the last 24 hours' scaled to the rest of the day.
+    if bucket == Bucket::Day
+        && !viewer
+        && to > t
+        && let Some(d) = days.last().filter(|d| d.date == today)
+    {
+        let last24 = en::totals_from(
+            all.iter().filter(|e| e.at >= t - 86400 - en::FEED_LOOKBACK),
+            t - 86400,
+        );
+        let rest = (clock.next_day_start(t) - t) as f64 / 86400.0;
+        let p = |m: fn(&en::Totals) -> f64| {
+            crate::web::expected_by_midnight(m(&d.totals), m(&last24), rest).round()
+        };
+        out["projection"] = json!({
+            "total_ml": p(|t| t.total_ml),
+            "breast_min": p(|t| t.breast_min as f64),
+            "diapers": p(|t| t.diapers as f64),
+            "feeds": p(|t| t.feeds as f64),
+        });
+    }
+    if let (Some(b), Some(bw)) = (birth, baby.birth_weight_g) {
+        out["birth"] = json!(b);
+        out["birth_weight_g"] = json!(bw);
+        // Intake and growth per kg, per complete day in the window.
+        let n = days.len();
+        out["per_kg"] = json!(
+            crate::feeding::per_kg_days(clock, b, bw, since_birth, (to - 1).min(t), n)
+                .into_iter()
+                .filter(|d| clock.date_start(&d.date).is_ok_and(|s| s >= from))
+                .map(|d| json!({"date": d.date, "day_of_life": d.day_of_life, "intake": d.intake, "growth": d.growth, "breast": d.breast}))
+                .collect::<Vec<_>>()
+        );
+    }
+    if let Some(b) = birth {
+        // The WHO lines from birth to just past the window, per day (per
+        // week over half a year).
+        let end = crate::growth::age_days(b, to.min(t + 1)) + 2;
+        let step = if end > 183 { 7 } else { 1 };
+        if let (Some(sex), Some(table)) = (baby.sex, &baby.growth) {
+            let ages: Vec<i64> = (0..=end).step_by(step).collect();
+            out["who"] = json!({
+                "percentiles": WHO_LINES,
+                "ages": ages,
+                "grams": WHO_LINES.iter().map(|p| ages.iter().map(|d| table.grams_at_percentile(sex, *d, *p).map(|g| g.round())).collect::<Vec<_>>()).collect::<Vec<_>>(),
+            });
+        }
+        // The change since birth against the reference, for the first month.
+        if let (Some(d), Some(table)) = (baby.delivery, &baby.change) {
+            let span = table.max_day(d);
+            if (from - b) as f64 / 86400.0 <= span {
+                let ages: Vec<f64> = (0..=(span * 4.0) as i64).map(|i| i as f64 / 4.0).collect();
+                let rows: Vec<Vec<f64>> = ages.iter().filter_map(|x| table.at(d, *x)).collect();
+                out["change"] = json!({
+                    "percentiles": table.percentiles,
+                    "ages": ages,
+                    "percent": (0..table.percentiles.len()).map(|k| rows.iter().map(|r| (r[k] * 10.0).round() / 10.0).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                });
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn chart_data_by_window() {
+        let clock = Clock::new("Europe/Amsterdam").unwrap();
+        let at = |s: &str| clock.parse(s, 0).unwrap();
+        let e = |t: &str, f: Value| crate::status::entry(at(t), f);
+        let mut all = vec![];
+        // 60 days from birth on 1 Oct: 8 feeds of 90 ml a day, a weighing a week.
+        let birth = at("2025-10-01 12:00");
+        for d in 0..60 {
+            for k in 0..8 {
+                all.push(e(
+                    &clock.fmt(birth + d * 86400 + k * 3 * 3600 + 3600),
+                    json!({"bottle_formula_ml": 90}),
+                ));
+            }
+            if d % 7 == 3 {
+                all.push(e(
+                    &clock.fmt(birth + d * 86400 + 1800),
+                    json!({"weight_g": 3500 + d * 30}),
+                ));
+            }
+        }
+        all.sort_by_key(|e| e.at);
+        let t = at("2025-11-29 20:00");
+        all.retain(|e| e.at <= t);
+        let baby = Baby {
+            name: "B".into(),
+            birth: Some(birth),
+            birth_weight_g: Some(3500.0),
+            sex: Some(crate::growth::Sex::Female),
+            growth: crate::growth::Table::for_tests(),
+            delivery: Some(crate::growth::Delivery::Cesarean),
+            change: crate::growth::WeightChange::for_tests(),
+            aim_feeds_per_day: None,
+            feed_prep_s: 0,
+        };
+        // The last 14 days, per day, with today's projection.
+        let (to, from) = (t + 1, at("2025-11-16 00:00"));
+        let v = chart_data(&clock, &baby, &all, t, from, to, Bucket::Day, false);
+        assert_eq!(
+            (v["from"].as_str(), v["to"].as_str(), v["bucket"].as_str()),
+            (Some("2025-11-16"), Some("2025-11-29"), Some("day"))
+        );
+        let p = v["periods"].as_array().unwrap();
+        assert_eq!(p.len(), 14);
+        assert_eq!(
+            (p[0]["feeds"].as_i64(), p[0]["total_ml"].as_f64()),
+            (Some(8), Some(720.0))
+        );
+        assert!(p[0]["target_ml"].is_array() && p[13]["partial"] == true);
+        assert!(
+            v["projection"]["total_ml"].as_f64().unwrap() >= p[13]["total_ml"].as_f64().unwrap()
+        );
+        assert_eq!(
+            v["weights"].as_array().unwrap().len(),
+            9,
+            "all weighings since birth"
+        );
+        assert!(v["per_kg"].as_array().unwrap().len() >= 13);
+        // A viewer: no projection.
+        let v = chart_data(
+            &clock,
+            &baby,
+            &all,
+            clock.day_start(t) - 1,
+            from,
+            clock.day_start(t),
+            Bucket::Day,
+            true,
+        );
+        let p = v["periods"].as_array().unwrap();
+        assert!(
+            v["projection"].is_null() && p.len() == 13 && p[12]["partial"].is_null(),
+            "{v}"
+        );
+        // Since birth, per week: averages per day, no projection.
+        let from = clock.day_start(birth);
+        let v = chart_data(&clock, &baby, &all, t, from, t + 1, Bucket::Week, false);
+        let w = v["periods"].as_array().unwrap();
+        assert_eq!(w[0]["date"], "2025-09-29", "the week of Monday 29 Sep");
+        assert!(
+            w.iter()
+                .skip(1)
+                .all(|p| p["feeds"] == 8.0 && p["total_ml"] == 720.0),
+            "{w:?}"
+        );
+        assert!(v["projection"].is_null());
+    }
+}
