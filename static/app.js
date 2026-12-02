@@ -595,9 +595,12 @@ if ($('charts')) (() => {
   let win = null;
   const nav = document.createElement('div');
   nav.className = 'win';
-  nav.innerHTML = '<button type="button" data-shift="-1" aria-label="Earlier">‹</button><span></span><button type="button" data-shift="1" aria-label="Later">›</button><button type="button" class="drill" hidden>Show these days</button>';
+  nav.innerHTML = '<button type="button" data-shift="-1" aria-label="Earlier">‹</button><span></span><button type="button" data-shift="1" aria-label="Later">›</button><button type="button" class="drill" hidden>Show these days</button><button type="button" class="cmp" aria-pressed="false">compare</button>';
   bar.after(nav);
   const pressed = () => { for (const b of bar.children) b.setAttribute('aria-pressed', String(!win && b.dataset.range === range)); };
+  // Comparing: the period before, as grey bars behind.
+  let compare = localStorage.getItem('chartsCompare') !== 'no';
+  nav.querySelector('.cmp').setAttribute('aria-pressed', String(compare));
   pressed();
   const toDay = (d, n) => { const t = local(d); t.setDate(t.getDate() + n); return iso(t); };
   const daysBetween = (a, b) => Math.round((local(b) - local(a)) / 86400000) + 1;
@@ -626,7 +629,12 @@ if ($('charts')) (() => {
   nav.addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.shift) shift(Number(b.dataset.shift));
+    if (b.classList.contains('cmp')) {
+      compare = !compare;
+      localStorage.setItem('chartsCompare', compare ? 'yes' : 'no');
+      b.setAttribute('aria-pressed', String(compare));
+      load();
+    } else if (b.dataset.shift) shift(Number(b.dataset.shift));
     else if (b.dataset.from) setWin({from: b.dataset.from, to: b.dataset.to});
   });
   // Swiping sideways over the charts moves the window (vertical scrolling
@@ -659,7 +667,7 @@ if ($('charts')) (() => {
     return '?' + q;
   }
 
-  let data = null;
+  let data = null, prev = null;
   let pinned = null, hover = null; // {a, b}: the first and last date picked; at: a weighing
   let charts = [];
 
@@ -669,6 +677,10 @@ if ($('charts')) (() => {
     if (data.bucket === 'week') return `Week of ${longDay(p.date)}`;
     const t = local(p.date);
     return `${MONTH[t.getMonth()]} ${t.getFullYear()}`;
+  }
+  function prevName() {
+    const n = daysBetween(prev.from, prev.to);
+    return n % 7 === 0 && n <= 91 ? `the ${n === 7 ? 'week' : n / 7 + ' weeks'} before` : `the ${n} days before`;
   }
   function periodNote(p) {
     if (data.bucket === 'day') return p.partial ? ' so far' : '';
@@ -682,10 +694,13 @@ if ($('charts')) (() => {
 
   // Stacked bars per period, with a band behind them (the target) and the
   // expected total by midnight for today.
-  function bars({title, series, unit = '', band = false, projection = null, note = '', info}) {
+  function bars({title, series, unit = '', band = false, projection = null, note = '', info, show = (v) => `${num(Math.round(v * 10) / 10)}${unit ? ' ' + unit : ''}`}) {
     const ps = data.periods, n = ps.length, h = 180, pad = 40;
     const total = (p) => series.reduce((a, s) => a + (s.v(p) || 0), 0);
-    const dataMax = Math.max(1, ...ps.map(total), projection || 0, ...ps.map((p) => band && p.target_ml ? p.target_ml[1] : 0));
+    // The period before, aligned from the end.
+    const ghost = (i) => prev && prev.periods[prev.periods.length - (n - i)];
+    const dataMax = Math.max(1, ...ps.map(total), projection || 0, ...ps.map((p) => band && p.target_ml ? p.target_ml[1] : 0),
+      ...ps.map((p, i) => ghost(i) ? total(ghost(i)) : 0));
     const step = gridStep(dataMax, 5), max = Math.ceil(dataMax / step) * step;
     const bw = (W - pad) / Math.max(1, n);
     const y = (v) => h - v / max * (h - 10);
@@ -711,6 +726,13 @@ if ($('charts')) (() => {
     }
     const every = Math.max(1, Math.ceil(n / 8));
     ps.forEach((p, i) => {
+      const g = ghost(i);
+      if (g && total(g) > 0) {
+        const gy = y(total(g));
+        s += `<rect x="${f(pad + i * bw + bw * 0.05)}" y="${f(gy)}" width="${f(bw * 0.9)}" height="${f(h - gy)}" class="ghost-bar"/><line x1="${f(pad + i * bw + bw * 0.05)}" x2="${f(pad + i * bw + bw * 0.95)}" y1="${f(gy)}" y2="${f(gy)}" class="ghost-top"/>`;
+      }
+    });
+    ps.forEach((p, i) => {
       const x = pad + i * bw + bw * 0.15;
       let top = h;
       for (const se of series) {
@@ -729,6 +751,7 @@ if ($('charts')) (() => {
     });
     s += '</svg>';
     const legend = series.map((se) => `${swatch(se.color)} ${esc(se.name)} `).join('') +
+      (prev ? ` · grey: ${prevName()}` : '') +
       (projection ? " · dashed box: expected by midnight at the last 24 hours' rate" : '') + note;
     const find = (sel) => ps.findIndex((p) => sel.a >= p.date && sel.a <= (p.until || p.date));
     return {
@@ -741,7 +764,9 @@ if ($('charts')) (() => {
         const i = find(sel);
         if (i < 0) return '';
         const p = ps[i];
-        return `${periodName(p)}: ${info(p, i === n - 1 ? projection : null)}${periodNote(p)}`;
+        const g = ghost(i);
+        const before = g ? ` · vs ${data.bucket === 'day' ? longDay(g.date) : periodName(g).replace(/^Week/, 'week')}: ${show(total(g))}` : '';
+        return `${periodName(p)}: ${info(p, i === n - 1 ? projection : null)}${periodNote(p)}${before}`;
       },
     };
   }
@@ -1018,6 +1043,7 @@ if ($('charts')) (() => {
         series: [{name: 'between feeds', color: '#5b6fa8', v: (p) => (p.longest_night_gap_min || 0) / 60}],
         note: ' (overlapping 00:00–05:00, from the end of one feed to the start of the next; the bar of a day is the night before it)',
         info: (p) => p.longest_night_gap_min != null ? `longest stretch ${hours(p.longest_night_gap_min)}` : 'no night stretch',
+        show: (v) => hours(v * 60),
       }) : null,
     ].filter(Boolean);
     let html = data.viewer ? '<p class="mut">Up to and including yesterday.</p>' : '';
@@ -1068,6 +1094,15 @@ if ($('charts')) (() => {
       if (r.status === 401) { location.reload(); return; }
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      prev = null;
+      const n = daysBetween(j.from, j.to);
+      const pto = toDay(j.from, -1);
+      if (compare && !(j.birth && pto < dateOf(j.birth))) {
+        const q = new URLSearchParams({from: toDay(j.from, -n), to: pto, bucket: j.bucket});
+        if (root.dataset.as === 'viewer') q.set('as', 'viewer');
+        const r2 = await fetch('/api/charts?' + q, {cache: 'no-store'});
+        if (r2.ok) prev = await r2.json();
+      }
       data = j;
       build();
     } catch (e) {
