@@ -591,19 +591,69 @@ if ($('charts')) (() => {
   bar.className = 'range';
   bar.innerHTML = RANGES.map(([k, l]) => `<button type="button" data-range="${k}">${l}</button>`).join('');
   root.before(bar);
-  const pressed = () => { for (const b of bar.children) b.setAttribute('aria-pressed', String(b.dataset.range === range)); };
+  // Moved back in time, or into a week's days: the dates shown instead.
+  let win = null;
+  const nav = document.createElement('div');
+  nav.className = 'win';
+  nav.innerHTML = '<button type="button" data-shift="-1" aria-label="Earlier">‹</button><span></span><button type="button" data-shift="1" aria-label="Later">›</button><button type="button" class="drill" hidden>Show these days</button>';
+  bar.after(nav);
+  const pressed = () => { for (const b of bar.children) b.setAttribute('aria-pressed', String(!win && b.dataset.range === range)); };
   pressed();
+  const toDay = (d, n) => { const t = local(d); t.setDate(t.getDate() + n); return iso(t); };
+  const daysBetween = (a, b) => Math.round((local(b) - local(a)) / 86400000) + 1;
+  function setWin(w) { win = w; pinned = hover = null; pressed(); load(); }
+  // Earlier (-1) or later (1) by the window's length; back to the preset
+  // when that reaches today.
+  function shift(dir) {
+    if (!data) return;
+    const n = daysBetween(data.from, data.to);
+    const lastDay = dateOf(data.now);
+    let to = toDay(data.to, dir * n);
+    if (dir > 0 && to >= lastDay) {
+      to = lastDay;
+      if (range !== 'birth' && n === Number(range)) { setWin(null); return; }
+    }
+    if (dir < 0 && data.birth && to < dateOf(data.birth)) return;
+    setWin({from: toDay(to, 1 - n), to});
+  }
   bar.addEventListener('click', (e) => {
     const b = e.target.closest('[data-range]');
-    if (!b || b.dataset.range === range) return;
+    if (!b || (b.dataset.range === range && !win)) return;
     range = b.dataset.range;
     localStorage.setItem('chartsRange', range);
-    pressed();
-    load();
+    setWin(null);
   });
+  nav.addEventListener('click', (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.shift) shift(Number(b.dataset.shift));
+    else if (b.dataset.from) setWin({from: b.dataset.from, to: b.dataset.to});
+  });
+  // Swiping sideways over the charts moves the window (vertical scrolling
+  // stays the page's).
+  let swipe = null, swiped = false;
+  root.addEventListener('pointerdown', (e) => { if (e.pointerType !== 'mouse') swipe = {x: e.clientX, y: e.clientY}; });
+  root.addEventListener('pointerup', (e) => {
+    if (!swipe) return;
+    const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+    swipe = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > 2 * Math.abs(dy)) { swiped = true; shift(dx < 0 ? 1 : -1); }
+  });
+  root.addEventListener('pointercancel', () => { swipe = null; });
+  function navState() {
+    const span = nav.querySelector('span');
+    span.textContent = data.from === data.to ? longDay(data.from) : `${longDay(data.from)} – ${longDay(data.to)}`;
+    nav.querySelector('[data-shift="-1"]').disabled = !!data.birth && start(data.from) <= data.birth;
+    nav.querySelector('[data-shift="1"]').disabled = data.to >= dateOf(data.now);
+    const d = nav.querySelector('.drill');
+    const sel = pinned;
+    d.hidden = !(sel && data.bucket !== 'day' && sel.a !== sel.b);
+    if (!d.hidden) { d.dataset.from = sel.a; d.dataset.to = sel.b < data.to ? sel.b : data.to; }
+  }
   function query() {
     const q = new URLSearchParams();
-    if (range === 'birth') q.set('from', 'birth');
+    if (win) { q.set('from', win.from); q.set('to', win.to); }
+    else if (range === 'birth') q.set('from', 'birth');
     else { const t = new Date(); t.setDate(t.getDate() - Number(range) + 1); q.set('from', iso(t)); }
     if (root.dataset.as === 'viewer') q.set('as', 'viewer');
     return '?' + q;
@@ -981,6 +1031,7 @@ if ($('charts')) (() => {
 
   // Mark the pick (pinned, or under the mouse) in every chart.
   function show() {
+    navState();
     const sel = pinned || hover;
     for (const c of charts) {
       const g = c.card.querySelector('g.sel'), p = c.card.querySelector('.pick');
@@ -996,6 +1047,7 @@ if ($('charts')) (() => {
   const pickOf = (el) => ({a: el.dataset.a, b: el.dataset.b, at: el.dataset.at ? Number(el.dataset.at) : null});
   const same = (x, y) => x && y && x.a === y.a && x.b === y.b && x.at === y.at;
   root.addEventListener('click', (e) => {
+    if (swiped) { swiped = false; return; }
     const el = e.target.closest('[data-a]');
     const p = el ? pickOf(el) : null;
     pinned = !p || same(p, pinned) ? null : p;

@@ -58,3 +58,4 @@ table.week a{color:var(--acc);text-decoration:none}
 svg .band{fill:currentColor;opacity:.12}
 .chart .hit{cursor:pointer}.chart .pick-col{fill:var(--acc);opacity:.14}.chart circle.on{stroke:var(--fg);stroke-width:2;r:5}.chart .pick{min-height:1.4em;margin:4px 0 2px;font-size:14px}
 .range{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.range button{padding:4px 10px;border-radius:999px}.range button[aria-pressed=true]{background:var(--acc);color:var(--card);border-color:var(--acc)}
+.win{display:flex;align-items:center;gap:8px;margin:0 0 12px}.win button{padding:4px 12px;border-radius:999px}.win button:disabled{opacity:.35;cursor:default}.win span{min-width:0;color:var(--mut);font-size:14px}.win .drill{margin-left:auto}.chart svg{touch-action:pan-y}
