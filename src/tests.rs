@@ -1562,7 +1562,9 @@ async fn viewer_sees_only_charts() {
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert_eq!(v["bucket"], "day", "{v}");
     assert!(
-        v["projection"]["total_ml"].is_number() && v["periods"].as_array().unwrap().len() == 14,
+        v["projection"]["total_ml"].is_number()
+            && v["periods"][0]["date"] == v["from"]
+            && v["periods"].as_array().unwrap().len() <= 14,
         "{v}"
     );
     let r = send(&t, api("/api/charts?as=viewer", true)).await;
@@ -1572,7 +1574,13 @@ async fn viewer_sees_only_charts() {
         "{v}"
     );
     let r = send(&t, api("/api/charts?from=2020-01-01", true)).await;
-    assert_eq!(r.status, StatusCode::BAD_REQUEST, "too long: {}", r.body);
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    let birth_day = t.app.clock.day(t.app.baby().birth.unwrap());
+    assert_eq!(
+        v["from"].as_str(),
+        Some(birth_day.as_str()),
+        "not before birth: {v}"
+    );
     let r = send(&t, api("/api/charts?from=birth", true)).await;
     let v: Value = serde_json::from_str(&r.body).unwrap();
     assert!(

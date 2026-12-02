@@ -64,6 +64,11 @@ pub async fn charts(
         },
         None => crate::web::add_days(clock, to - 1, -13),
     };
+    // Nothing before the day she was born.
+    let from = match baby.birth {
+        Some(b) => from.max(clock.day_start(b)),
+        None => from,
+    };
     if from >= to {
         return bad("from must be before to".into());
     }

@@ -590,13 +590,16 @@ if ($('charts')) (() => {
   const bar = document.createElement('div');
   bar.className = 'range';
   bar.innerHTML = RANGES.map(([k, l]) => `<button type="button" data-range="${k}">${l}</button>`).join('');
-  root.before(bar);
+  const top = document.createElement('div');
+  top.className = 'chart-nav';
+  top.append(bar);
+  root.before(top);
   // Moved back in time, or into a week's days: the dates shown instead.
   let win = null;
   const nav = document.createElement('div');
   nav.className = 'win';
   nav.innerHTML = '<button type="button" data-shift="-1" aria-label="Earlier">‹</button><span></span><button type="button" data-shift="1" aria-label="Later">›</button><button type="button" class="drill" hidden>Show these days</button><button type="button" class="cmp" aria-pressed="false">compare</button>';
-  bar.after(nav);
+  top.append(nav);
   const pressed = () => { for (const b of bar.children) b.setAttribute('aria-pressed', String(!win && b.dataset.range === range)); };
   // Comparing: the period before, as grey bars behind.
   let compare = localStorage.getItem('chartsCompare') !== 'no';
@@ -609,9 +612,10 @@ if ($('charts')) (() => {
   // when that reaches today.
   function shift(dir) {
     if (!data) return;
-    const n = daysBetween(data.from, data.to);
+    // Steps of the length asked for (a window is cut short at birth).
+    const n = win ? daysBetween(win.from, win.to) : range === 'birth' ? daysBetween(data.from, data.to) : Number(range);
     const lastDay = dateOf(data.now);
-    let to = toDay(data.to, dir * n);
+    let to = dir < 0 ? toDay(data.from, -1) : toDay(win ? win.to : data.to, n);
     if (dir > 0 && to >= lastDay) {
       to = lastDay;
       if (range !== 'birth' && n === Number(range)) { setWin(null); return; }

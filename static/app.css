@@ -60,3 +60,4 @@ svg .band{fill:currentColor;opacity:.12}
 .range{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.range button{padding:4px 10px;border-radius:999px}.range button[aria-pressed=true]{background:var(--acc);color:var(--card);border-color:var(--acc)}
 .win{display:flex;align-items:center;gap:8px;margin:0 0 12px}.win button{padding:4px 12px;border-radius:999px}.win button:disabled{opacity:.35;cursor:default}.win span{min-width:0;color:var(--mut);font-size:14px}.chart svg{touch-action:pan-y}
 .chart .ghost-bar{fill:currentColor;opacity:.08}.chart .ghost-top{stroke:currentColor;stroke-opacity:.45;stroke-width:1.5}.win .cmp[aria-pressed=true]{background:var(--acc);color:var(--card);border-color:var(--acc)}.win .drill{margin-left:auto}.win .drill[hidden]+.cmp{margin-left:auto}
+.chart-nav{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0 2px;margin:-8px 0 4px}.chart-nav .range,.chart-nav .win{margin-bottom:6px}
