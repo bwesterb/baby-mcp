@@ -900,25 +900,18 @@ async fn web_pages() {
             .unwrap(),
     )
     .await;
-    assert!(r.status == StatusCode::OK && r.body.contains("<svg"));
-    if t.app.growth.is_some() {
-        assert!(
-            r.body.contains("WHO weight-for-age") && r.body.contains("<polygon"),
-            "growth bands missing"
-        );
-    }
-    let r2 = send(
-        &t,
-        get("/charts")
+    assert!(r.status == StatusCode::OK && r.body.contains(r#"<div id="charts" data-as="user">"#));
+    let charts = || {
+        get("/api/charts")
             .header(header::COOKIE, &t.cookie)
             .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert!(
-        !r2.body.contains("🌡️ Temperature"),
-        "no temperature chart without readings"
-    );
+            .unwrap()
+    };
+    let v: Value = serde_json::from_str(&send(&t, charts()).await.body).unwrap();
+    if t.app.growth.is_some() {
+        assert!(v["who"]["grams"].is_array(), "growth bands missing: {v}");
+    }
+    assert_eq!(v["temps"], json!([]), "no temperatures without readings");
     for v in ["36.9", "38.1"] {
         t.app
             .db
@@ -940,24 +933,13 @@ async fn web_pages() {
             .unwrap()
             .unwrap();
     }
-    let r2 = send(
-        &t,
-        get("/charts")
-            .header(header::COOKIE, &t.cookie)
-            .body(Body::empty())
-            .unwrap(),
-    )
-    .await;
-    assert!(
-        r2.body.contains("🌡️ Temperature")
-            && r2.body.contains("38.1 °C")
-            && r2.body.contains("#c0503e"),
-        "temperature chart missing"
-    );
+    let v: Value = serde_json::from_str(&send(&t, charts()).await.body).unwrap();
+    assert_eq!(v["temps"].as_array().unwrap().len(), 2, "{v}");
+    assert_eq!(v["temps"][1][1], 38.1);
     if t.app.change.is_some() {
-        assert!(
-            r.body.contains("Weight change since birth") && r.body.contains("a C-section"),
-            "weight-change chart missing"
+        assert_eq!(
+            v["change"]["delivery"], "a C-section",
+            "weight-change chart missing: {v}"
         );
     }
     // Status: last and next grouped per kind; previous days.
@@ -1551,10 +1533,7 @@ async fn viewer_sees_only_charts() {
             .unwrap(),
     )
     .await;
-    assert!(
-        own.body.contains("expected by midnight")
-            && own.body.contains(r#"<option value="user" selected>"#)
-    );
+    assert!(own.body.contains(r#"<option value="user" selected>"#));
     let pv = send(
         &t,
         get("/charts?as=viewer")
@@ -1564,16 +1543,12 @@ async fn viewer_sees_only_charts() {
     )
     .await;
     assert!(
-        pv.body.contains("Up to and including yesterday")
+        pv.body.contains(r#"data-as="viewer""#)
             && pv.body.contains(r#"<option value="viewer" selected>"#),
         "{}",
         pv.body
     );
-    assert!(
-        !pv.body.contains("expected by midnight") && !pv.body.contains(r#"href="/day""#),
-        "{}",
-        pv.body
-    );
+    assert!(!pv.body.contains(r#"href="/day""#), "{}", pv.body);
     // The charts' data: a parent gets today with its projection, a preview
     // as a viewer up to yesterday; nobody without a session.
     let api = |path: &str, cookie: bool| {
@@ -1651,15 +1626,23 @@ async fn viewer_sees_only_charts() {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
-    assert!(
-        r.body.contains("Up to and including yesterday")
-            && !r.body.contains("expected by midnight"),
-        "{}",
-        r.body
-    );
+    assert!(r.body.contains(r#"data-as="viewer""#), "{}", r.body);
     assert!(
         !r.body.contains(r#"href="/day""#) && !r.body.contains(r#"href="/add""#),
         "only the charts in the menu"
+    );
+    let r = send(
+        &t,
+        get("/api/charts")
+            .header(header::COOKIE, &t.cookie)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    let v: Value = serde_json::from_str(&r.body).unwrap();
+    assert!(
+        v["viewer"] == true && v["projection"].is_null() && v["to"] != v["today"],
+        "a viewer's data ends yesterday: {v}"
     );
     assert_eq!(
         send(

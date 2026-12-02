@@ -544,6 +544,461 @@ if ($('viewas')) {
   $('viewas').onchange = (e) => { location.href = e.target.value === 'viewer' ? '/charts?as=viewer' : '/charts'; };
 }
 
+// Charts (/charts): drawn from /api/charts. Tapping a bar, day or weighing
+// (or hovering with a mouse) picks it in every chart: marked, with each
+// chart's numbers for it underneath. Tapping it again lets go.
+let liveRefresh = null; // set by a page that refetches instead of reloading
+if ($('charts')) (() => {
+  const root = $('charts');
+  const W = 640;
+  const STRIPES = '<defs><pattern id="wet-dirty" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#4a7fb5"/><rect width="3" height="6" fill="#a5531d"/></pattern></defs>';
+  const TEMP = [36.5, 37.5]; // the usual range for a newborn, °C
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  const f = (v) => v.toFixed(1);
+  const num = (v) => Number.isInteger(v) ? String(v) : v.toFixed(1);
+  const pad2 = (n) => String(n).padStart(2, '0');
+  const local = (d) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd); };
+  const iso = (t) => `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
+  const dateOf = (ts) => iso(new Date(ts * 1000));
+  const start = (d) => local(d).getTime() / 1000;
+  const next = (d) => { const t = local(d); t.setDate(t.getDate() + 1); return t.getTime() / 1000; };
+  const longDay = (d) => { const t = local(d); return `${DOW[t.getDay()]} ${t.getDate()} ${MON[t.getMonth()]}`; };
+  const hm = (ts) => { const t = new Date(ts * 1000); return `${pad2(t.getHours())}:${pad2(t.getMinutes())}`; };
+  const hours = (min) => `${Math.floor(min / 60)}h${pad2(Math.round(min % 60))}`;
+  const signed = (v, d = 0) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
+  const inSel = (d, s) => s && d >= s.a && d <= s.b;
+  // A round step for about n grid lines up to max (1, 2 or 5 × 10^k, at least 1).
+  function gridStep(max, n) {
+    const raw = Math.max(max / n, 1e-9), mag = 10 ** Math.floor(Math.log10(raw));
+    return Math.max(1, [1, 2, 5, 10].map((m) => m * mag).find((s) => s >= raw));
+  }
+  const svgOpen = (h, label) => `<svg viewBox="0 0 ${W} ${h}" width="100%" role="img" aria-label="${esc(label)}">`;
+  const swatch = (c) => `<svg class="swatch" width="11" height="11">${STRIPES}<rect width="11" height="11" fill="${c}"/></svg>`;
+  function todayMarker(x, top, bottom) {
+    const end = x > W - 48, dx = end ? -4 : 4;
+    return `<line x1="${f(x)}" x2="${f(x)}" y1="${top}" y2="${bottom}" class="chart-today"/><text x="${f(x + dx)}" y="${top + 10}" text-anchor="${end ? 'end' : 'start'}" class="chart-today-l">today</text>`;
+  }
+
+  let data = null;
+  let pinned = null, hover = null; // {a, b}: the first and last date picked; at: a weighing
+  let charts = [];
+
+  // The period's name, and how its numbers are meant.
+  function periodName(p) {
+    if (data.bucket === 'day') return longDay(p.date);
+    if (data.bucket === 'week') return `Week of ${longDay(p.date)}`;
+    const t = local(p.date);
+    return `${MONTH[t.getMonth()]} ${t.getFullYear()}`;
+  }
+  function periodNote(p) {
+    if (data.bucket === 'day') return p.partial ? ' so far' : '';
+    return ` a day, over ${p.days} day${p.days === 1 ? '' : 's'}${p.partial ? ' (not complete)' : ''}`;
+  }
+  function tick(p) {
+    if (data.bucket === 'day') return p.date.slice(5);
+    const t = local(p.date);
+    return data.bucket === 'week' ? `${t.getDate()}/${t.getMonth() + 1}` : MON[t.getMonth()];
+  }
+
+  // Stacked bars per period, with a band behind them (the target) and the
+  // expected total by midnight for today.
+  function bars({title, series, unit = '', band = false, projection = null, note = '', info}) {
+    const ps = data.periods, n = ps.length, h = 180, pad = 40;
+    const total = (p) => series.reduce((a, s) => a + (s.v(p) || 0), 0);
+    const dataMax = Math.max(1, ...ps.map(total), projection || 0, ...ps.map((p) => band && p.target_ml ? p.target_ml[1] : 0));
+    const step = gridStep(dataMax, 5), max = Math.ceil(dataMax / step) * step;
+    const bw = (W - pad) / Math.max(1, n);
+    const y = (v) => h - v / max * (h - 10);
+    let s = svgOpen(h + 20, title) + STRIPES;
+    for (let v = 0; v <= max + 1e-9; v += step) {
+      const label = v + step > max + 1e-9 && unit ? `${num(v)} ${unit}` : num(v);
+      s += `<line x1="${pad}" x2="${W}" y1="${f(y(v))}" y2="${f(y(v))}" stroke="currentColor" stroke-opacity="${v === 0 ? '.3' : '.1'}"/><text x="${pad - 4}" y="${f(y(v) + 4)}" text-anchor="end">${label}</text>`;
+    }
+    s += '<g class="sel"></g>';
+    if (band) {
+      // One shape through the periods' middles, broken where one has none.
+      const runs = [[]];
+      ps.forEach((p, i) => {
+        if (p.target_ml) runs[runs.length - 1].push([pad + (i + 0.5) * bw, p.target_ml[0], p.target_ml[1]]);
+        else if (runs[runs.length - 1].length) runs.push([]);
+      });
+      for (const run of runs.filter((r) => r.length)) {
+        const a = run[0], b = run[run.length - 1];
+        const pts = [[a[0] - bw * 0.45, a[2]], ...run.map((q) => [q[0], q[2]]), [b[0] + bw * 0.45, b[2]],
+          [b[0] + bw * 0.45, b[1]], ...run.slice().reverse().map((q) => [q[0], q[1]]), [a[0] - bw * 0.45, a[1]]];
+        s += `<polygon points="${pts.map(([x, v]) => `${f(x)},${f(y(v))}`).join(' ')}" class="band"/>`;
+      }
+    }
+    const every = Math.max(1, Math.ceil(n / 8));
+    ps.forEach((p, i) => {
+      const x = pad + i * bw + bw * 0.15;
+      let top = h;
+      for (const se of series) {
+        const bh = (se.v(p) || 0) / max * (h - 10);
+        top -= bh;
+        if (bh > 0) s += `<rect x="${f(x)}" y="${f(top)}" width="${f(bw * 0.7)}" height="${f(bh)}" fill="${se.color}"/>`;
+      }
+      if (projection && i === n - 1 && p.partial && projection > total(p)) {
+        const py = y(projection);
+        s += `<rect x="${f(x)}" y="${f(py)}" width="${f(bw * 0.7)}" height="${f(top - py)}" fill="none" stroke="currentColor" stroke-opacity=".55" stroke-dasharray="3 3"/><text x="${f(x + bw * 0.35)}" y="${f(Math.max(py - 3, 9))}" text-anchor="middle">~${Math.round(projection)}</text>`;
+      }
+      if (i % every === 0) s += `<text x="${f(x + bw * 0.35)}" y="${h + 14}" text-anchor="middle">${tick(p)}</text>`;
+    });
+    ps.forEach((p, i) => {
+      s += `<rect class="hit" data-a="${p.date}" data-b="${p.until || p.date}" x="${f(pad + i * bw)}" y="0" width="${f(bw)}" height="${h}" fill="transparent"/>`;
+    });
+    s += '</svg>';
+    const legend = series.map((se) => `${swatch(se.color)} ${esc(se.name)} `).join('') +
+      (projection ? " · dashed box: expected by midnight at the last 24 hours' rate" : '') + note;
+    const find = (sel) => ps.findIndex((p) => sel.a >= p.date && sel.a <= (p.until || p.date));
+    return {
+      title, svg: s, legend,
+      mark(sel, g) {
+        const i = find(sel);
+        if (i >= 0) g.innerHTML = `<rect x="${f(pad + i * bw)}" y="0" width="${f(bw)}" height="${h}" class="pick-col"/>`;
+      },
+      info(sel) {
+        const i = find(sel);
+        if (i < 0) return '';
+        const p = ps[i];
+        return `${periodName(p)}: ${info(p, i === n - 1 ? projection : null)}${periodNote(p)}`;
+      },
+    };
+  }
+
+  // A chart over time (temperatures): x from the window's first day to its end.
+  function timeAxis(h, b, l) {
+    const from = start(data.from), to = Math.min(data.now + 1, next(data.to));
+    const x = (t) => l + (t - from) / Math.max(1, to - from) * (W - l - 8);
+    const days = [];
+    for (let d = data.from; start(d) < to; d = dateOf(next(d) + 3600)) days.push(d);
+    const every = Math.max(1, Math.ceil(days.length / 8));
+    let s = '', hits = '';
+    days.forEach((d, i) => {
+      const x0 = x(start(d)), x1 = x(Math.min(next(d), to));
+      if (i % every === 0) {
+        const t = local(d);
+        s += `<line x1="${f(x0)}" x2="${f(x0)}" y1="8" y2="${h - b}" stroke="currentColor" stroke-opacity=".06"/><text x="${f(x0)}" y="${h - 4}" text-anchor="middle">${t.getDate()}/${t.getMonth() + 1}</text>`;
+      }
+      hits += `<rect class="hit" data-a="${d}" data-b="${d}" x="${f(x0)}" y="0" width="${f(Math.max(0, x1 - x0))}" height="${h - b}" fill="transparent"/>`;
+    });
+    const mark = (sel, g) => {
+      const a = Math.max(start(sel.a), from), z = Math.min(next(sel.b), to);
+      if (z > a) g.innerHTML = `<rect x="${f(x(a))}" y="0" width="${f(x(z) - x(a))}" height="${h - b}" class="pick-col"/>`;
+    };
+    return {x, grid: s, hits, mark};
+  }
+
+  function tempChart() {
+    const ts = data.temps;
+    if (!ts.length) return null;
+    let [lo, hi] = ts.reduce(([a, b], [, v]) => [Math.min(a, v - 0.2), Math.max(b, v + 0.2)], [TEMP[0] - 0.5, TEMP[1] + 0.5]);
+    lo = Math.floor(lo * 2) / 2; hi = Math.ceil(hi * 2) / 2;
+    const h = 200, b = 20, l = 44;
+    const ax = timeAxis(h, b, l), y = (v) => 8 + (hi - v) / (hi - lo) * (h - b - 8);
+    let s = svgOpen(h, 'Temperature') + `<rect x="${l}" y="${f(y(TEMP[1]))}" width="${W - l - 8}" height="${f(y(TEMP[0]) - y(TEMP[1]))}" fill="#2f6f5e" fill-opacity=".12"/>`;
+    for (let v = lo; v <= hi + 1e-9; v += 0.5) {
+      s += `<line x1="${l}" x2="${W - 8}" y1="${f(y(v))}" y2="${f(y(v))}" stroke="currentColor" stroke-opacity=".08"/><text x="2" y="${f(y(v) + 4)}">${v.toFixed(1)}°</text>`;
+    }
+    s += ax.grid + '<g class="sel"></g>';
+    s += `<polyline points="${ts.map(([t, v]) => `${f(ax.x(t))},${f(y(v))}`).join(' ')}" fill="none" stroke="#6b6b70" stroke-opacity=".5" stroke-width="1.5"/>`;
+    s += ax.hits;
+    for (const [t, v] of ts) {
+      const out = v < TEMP[0] || v > TEMP[1];
+      s += `<circle cx="${f(ax.x(t))}" cy="${f(y(v))}" r="3.5" fill="${out ? '#c0503e' : '#2f6f5e'}"><title>${dateOf(t)} ${hm(t)} ${v.toFixed(1)} °C</title></circle>`;
+    }
+    s += '</svg>';
+    return {
+      title: '🌡️ Temperature', svg: s, mark: ax.mark,
+      legend: `Band: the usual range for a newborn, ${TEMP[0].toFixed(1)}–${TEMP[1].toFixed(1)} °C; readings outside it in red. A reference, not a diagnosis.`,
+      info(sel) {
+        const r = ts.filter(([t]) => inSel(dateOf(t), sel));
+        if (!r.length) return '';
+        const shown = r.slice(-6).map(([t, v]) => `${v.toFixed(1)} °C ${sel.a === sel.b ? 'at ' + hm(t) : 'on ' + longDay(dateOf(t))}`);
+        return (r.length > 6 ? '… ' : '') + shown.join(', ');
+      },
+    };
+  }
+
+  // The weighings (with birth), each with what changed since the one before.
+  function weighings() {
+    const out = [];
+    if (data.birth && data.birth_weight_g) out.push({at: data.birth, g: data.birth_weight_g, birth: true, change: 0});
+    for (const w of data.weights) if (!data.birth || w.at > data.birth) out.push(w);
+    return out;
+  }
+  function weighingText(ws, i, withDay = true) {
+    const w = ws[i], prev = ws[i - 1];
+    let s = `${withDay ? longDay(dateOf(w.at)) + ' ' : ''}${hm(w.at)}: ${w.g} g`;
+    if (w.birth) return s + ' (birth weight)';
+    if (w.who) s += ` · ${w.who}`;
+    if (prev) {
+      const days = (w.at - prev.at) / 86400, dg = w.g - prev.g;
+      s += ` · ${signed(dg)} g since ${prev.birth ? 'birth' : longDay(dateOf(prev.at))}`;
+      if (days >= 0.9) s += ` (${signed(dg / days)} g a day)`;
+    }
+    return s;
+  }
+  function weighingsInfo(ws, sel, extra) {
+    const idx = ws.map((w, i) => i).filter((i) => sel.at ? ws[i].at === sel.at : inSel(dateOf(ws[i].at), sel));
+    return idx.slice(-3).map((i) => weighingText(ws, i) + (extra ? extra(ws[i]) : '')).join('; ');
+  }
+  // A weighing's dot: picked on its own (its day elsewhere).
+  const dot = (cx, cy, w, title) => `<circle class="hit${w.birth ? '' : ' w'}" data-a="${dateOf(w.at)}" data-b="${dateOf(w.at)}" data-at="${w.at}" cx="${f(cx)}" cy="${f(cy)}" r="3.5" fill="#c0503e"><title>${esc(title)}</title></circle>`;
+  // The picked day on an axis of days since birth.
+  const ageMark = (x, top, bottom) => (sel, g) => {
+    const a = (start(sel.a) - data.birth) / 86400, z = (next(sel.b) - data.birth) / 86400;
+    const x0 = Math.max(x(Math.max(a, 0)), x(0)), x1 = Math.min(x(z), W - 8);
+    if (x1 > x0) g.innerHTML = `<rect x="${f(x0)}" y="${top}" width="${f(Math.max(x1 - x0, 2))}" height="${bottom - top}" class="pick-col"/>`;
+  };
+
+  function growthChart() {
+    if (!data.birth) return null;
+    const ws = weighings();
+    if (!ws.length) return null;
+    const pts = ws.map((w) => [(w.at - data.birth) / 86400, w.g]);
+    const who = data.who;
+    const span = who ? who.ages[who.ages.length - 1] : Math.max(Math.floor(data.age_days) + 2, 14);
+    const curve = (k) => who ? who.ages.map((d, j) => [d, who.grams[k][j]]).filter((p) => p[1] != null) : [];
+    const [p3, p15, p50, p85, p97] = [0, 1, 2, 3, 4].map(curve);
+    const ys = [...pts.map((p) => p[1]), ...p3.map((p) => p[1]), ...p97.map((p) => p[1])];
+    const lo = Math.floor((Math.min(...ys) - 100) / 500) * 500, hi = Math.ceil((Math.max(...ys) + 100) / 500) * 500;
+    const h = 220, b = 20, l = 44;
+    const x = (d) => l + d / span * (W - l - 8), y = (g) => 8 + (hi - g) / (hi - lo) * (h - b - 8);
+    const line = (c) => c.map(([d, g]) => `${f(x(d))},${f(y(g))}`).join(' ');
+    const band = (a, z) => line([...a, ...z.slice().reverse()]);
+    let s = svgOpen(h, 'Weight against the WHO growth standard');
+    const step = hi - lo > 4000 ? 1000 : 500;
+    for (let g = Math.ceil(lo / step) * step; g <= hi; g += step) {
+      s += `<line x1="${l}" x2="${W - 8}" y1="${f(y(g))}" y2="${f(y(g))}" stroke="currentColor" stroke-opacity=".08"/><text x="2" y="${f(y(g) + 4)}">${(g / 1000).toFixed(step >= 1000 ? 0 : 1)} kg</text>`;
+    }
+    const ticks = [];
+    if (span <= 70) for (let k = 0; k * 7 <= span; k++) ticks.push([k * 7, k ? `${k}w` : 'birth']);
+    else {
+      const month = 365.25 / 12, every = span > 15 * month ? 2 : 1;
+      for (let m = 0; m * month <= span; m += every) ticks.push([m * month, m ? `${m}m` : 'birth']);
+    }
+    for (const [d, label] of ticks) s += `<text x="${f(x(d))}" y="${h - 4}" text-anchor="${d ? 'middle' : 'start'}">${label}</text>`;
+    s += '<g class="sel"></g>';
+    if (p50.length) {
+      s += `<polygon points="${band(p3, p97)}" fill="#2f6f5e" fill-opacity=".10"/><polygon points="${band(p15, p85)}" fill="#2f6f5e" fill-opacity=".14"/>`;
+      s += `<polyline points="${line(p50)}" fill="none" stroke="#2f6f5e" stroke-opacity=".6" stroke-dasharray="4 4"/>`;
+    }
+    const age = data.age_days;
+    if (age - pts[pts.length - 1][0] >= 1) s += todayMarker(x(age), 8, h - b);
+    s += `<polyline points="${line(pts)}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
+    ws.forEach((w, i) => { s += dot(x(pts[i][0]), y(w.g), w, weighingText(ws, i)); });
+    s += '</svg>';
+    return {
+      title: '⚖️ Growth', svg: s, mark: ageMark(x, 8, h - b),
+      legend: p50.length ? 'Red: weighings. Bands: WHO weight-for-age P3–P97 and P15–P85; dashed: median. A reference, not a diagnosis.'
+        : 'To compare with the WHO growth standard, set <code>sex</code> in the config and put the WHO weight-for-age table on the server (see data/README.md).',
+      info: (sel) => weighingsInfo(ws, sel),
+    };
+  }
+
+  function changeChart() {
+    const c = data.change;
+    if (!c || !data.birth) return null;
+    const age = data.age_days, span = c.span;
+    const ws = weighings();
+    const pts = ws.map((w) => [(w.at - data.birth) / 86400, w.change || 0]).filter(([d]) => d <= span);
+    const show = Math.min(Math.max(Math.ceil(age) + 3, 14), span);
+    const n = c.percentiles.length;
+    const shown = c.ages.map((d, j) => [d, j]).filter(([d]) => d <= show + 1e-9);
+    const col = (k) => shown.map(([d, j]) => [d, c.percent[k][j]]);
+    const ys = [...shown.flatMap(([, j]) => c.percent.map((r) => r[j])), ...pts.map((p) => p[1])];
+    const lo = Math.floor(Math.min(...ys) - 1), hi = Math.ceil(Math.max(...ys) + 1);
+    const h = 220, b = 20, l = 40;
+    const x = (d) => l + d / show * (W - l - 8), y = (v) => 8 + (hi - v) / (hi - lo) * (h - b - 8);
+    const line = (p) => p.map(([d, v]) => `${f(x(d))},${f(y(v))}`).join(' ');
+    const band = (a, z) => line([...a, ...z.slice().reverse()]);
+    let s = svgOpen(h, 'Weight change since birth');
+    const step = hi - lo > 20 ? 5 : 2;
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      s += `<line x1="${l}" x2="${W - 8}" y1="${f(y(v))}" y2="${f(y(v))}" stroke="currentColor" stroke-opacity="${v === 0 ? '.35' : '.08'}"/><text x="2" y="${f(y(v) + 4)}">${v > 0 ? '+' : ''}${v}%</text>`;
+    }
+    for (let d = 0; d <= show; d += 7) {
+      s += `<text x="${f(x(d))}" y="${h - 4}" text-anchor="${x(d) > W - 30 ? 'end' : d ? 'middle' : 'start'}">${d ? 'day ' + d : 'birth'}</text>`;
+    }
+    s += '<g class="sel"></g>';
+    if (n >= 7) {
+      s += `<polygon points="${band(col(0), col(n - 1))}" fill="#4a7fb5" fill-opacity=".10"/><polygon points="${band(col(2), col(n - 3))}" fill="#4a7fb5" fill-opacity=".14"/>`;
+    }
+    const mid = Math.max(0, c.percentiles.indexOf(50));
+    s += `<polyline points="${line(col(c.percentiles.includes(50) ? mid : Math.floor(n / 2)))}" fill="none" stroke="#4a7fb5" stroke-opacity=".7" stroke-dasharray="4 4"/>`;
+    if (age <= show && (!pts.length || age - pts[pts.length - 1][0] >= 1)) s += todayMarker(x(age), 8, h - b);
+    s += `<polyline points="${line(pts)}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
+    ws.forEach((w, i) => {
+      if (!w.birth && pts[i]) s += dot(x(pts[i][0]), y(pts[i][1]), w, `day ${f(pts[i][0])}: ${signed(w.change, 1)}%${w.change_p ? ' · ' + w.change_p : ''}`);
+    });
+    s += '</svg>';
+    const lbl = (k) => `P${c.percentiles[k]}`;
+    const bands = n >= 7 ? `Bands: ${lbl(0)}–${lbl(n - 1)} and ${lbl(2)}–${lbl(n - 3)}, dashed` : 'Dashed';
+    return {
+      title: '📉 Weight change since birth', svg: s, mark: ageMark(x, 8, h - b),
+      legend: `Red: her weighings. ${bands}: median, for newborns after ${esc(c.delivery)} (Paul et al., Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days). A reference, not a diagnosis.`,
+      info: (sel) => {
+        const r = ws.filter((w) => !w.birth && (sel.at ? w.at === sel.at : inSel(dateOf(w.at), sel)) && (w.at - data.birth) / 86400 <= span);
+        return r.slice(-3).map((w) => `${longDay(dateOf(w.at))}: ${signed(w.change, 1)}% since birth${w.change_p ? ' · ' + w.change_p : ''}`).join('; ');
+      },
+    };
+  }
+
+  function perKgChart() {
+    const pk = data.per_kg;
+    if (!pk || pk.days.every((d) => d.intake == null && d.growth == null)) return null;
+    const days = pk.days, n = days.length, fit = pk.fit;
+    const l = 40, r = 8, topH = 130, gap = 26, botH = 90, axis = 18, h = topH + gap + botH + axis;
+    const bw = (W - l - r) / n, cx = (i) => l + (i + 0.5) * bw;
+    const nice = (v, step) => Math.max(Math.ceil(v / step) * step, step);
+    const imax = nice(Math.max(0, ...days.map((d) => d.intake || 0), fit.baseline || 0) * 1.05, 50);
+    const yi = (v) => 8 + (imax - v) / imax * (topH - 8);
+    const gs = days.map((d) => d.growth).filter((g) => g != null);
+    const glo = -nice(-Math.min(0, ...gs), 10), ghi = nice(Math.max(0, ...gs), 10);
+    const y0 = topH + gap, yg = (v) => y0 + (ghi - v) / (ghi - glo) * botH;
+    let s = svgOpen(h, 'Intake and growth per kg');
+    for (let v = 0; v <= imax; v += imax > 200 ? 100 : 50) {
+      s += `<line x1="${l}" x2="${W - r}" y1="${f(yi(v))}" y2="${f(yi(v))}" stroke="currentColor" stroke-opacity=".08"/><text x="2" y="${f(yi(v) + 4)}">${v}</text>`;
+    }
+    s += `<text x="${l + 4}" y="20" opacity=".7">bottle ml per kg per day</text>`;
+    for (let v = glo; v <= ghi + 1e-9; v += 10) {
+      s += `<line x1="${l}" x2="${W - r}" y1="${f(yg(v))}" y2="${f(yg(v))}" stroke="currentColor" stroke-opacity="${v === 0 ? '.35' : '.08'}"/><text x="2" y="${f(yg(v) + 4)}">${v ? signed(v) : '0'}</text>`;
+    }
+    s += `<text x="${l}" y="${f(y0 - 6)}" opacity=".7">grams gained per kg per day</text>`;
+    let first = days.findIndex((d) => d.day_of_life >= pk.fit_from_day);
+    if (first < 0) first = n;
+    if (first > 0) s += `<rect x="${l}" y="0" width="${f(first * bw)}" height="${topH}" fill="currentColor" fill-opacity=".04"/><text x="${f(l + first * bw / 2)}" y="${topH - 4}" text-anchor="middle" opacity=".55">first week</text>`;
+    s += '<g class="sel"></g>';
+    if (fit.baseline != null) s += `<line x1="${l}" x2="${W - r}" y1="${f(yi(fit.baseline))}" y2="${f(yi(fit.baseline))}" stroke="#2f6f5e" stroke-opacity=".7" stroke-dasharray="5 4"/>`;
+    s += `<polyline points="${days.map((d, i) => d.intake == null ? null : `${f(cx(i))},${f(yi(d.intake))}`).filter(Boolean).join(' ')}" fill="none" stroke="#2f6f5e" stroke-width="2"/>`;
+    const every = Math.max(1, Math.ceil(n / 8));
+    days.forEach((d, i) => {
+      if (d.intake != null) s += `<circle cx="${f(cx(i))}" cy="${f(yi(d.intake))}" r="3.5"${d.breast ? ' class="hollow"' : ' fill="#2f6f5e"'} stroke="#2f6f5e" stroke-width="1.5"/>`;
+      if (d.growth != null) {
+        const a = yg(Math.max(d.growth, 0)), z = yg(Math.min(d.growth, 0));
+        s += `<rect x="${f(cx(i) - bw * 0.3)}" y="${f(a)}" width="${f(bw * 0.6)}" height="${f(Math.max(z - a, 0.5))}" fill="${d.growth >= 0 ? '#2f6f5e' : '#c0503e'}" fill-opacity=".8"/>`;
+      }
+      if (i % every === 0) s += `<text x="${f(cx(i))}" y="${h - 4}" text-anchor="middle">${d.date.slice(5)}</text>`;
+    });
+    days.forEach((d, i) => { s += `<rect class="hit" data-a="${d.date}" data-b="${d.date}" x="${f(l + i * bw)}" y="0" width="${f(bw)}" height="${h - axis}" fill="transparent"/>`; });
+    s += '</svg>';
+    const estimate = fit.baseline != null
+      ? `Baseline (dashed): ~${fit.baseline} ml/kg a day at zero growth, plus ~${fit.cost} ml per gram gained (${fit.days} days).`
+      : `No baseline yet: ${esc(fit.error)}.`;
+    const idx = (sel) => days.map((d, i) => i).filter((i) => inSel(days[i].date, sel));
+    return {
+      title: '⚖️🍼 Per kg', svg: s,
+      legend: `Per full day; weights interpolated between weighings. Hollow: also at the breast (not measured). ${estimate}`,
+      mark(sel, g) {
+        const is = idx(sel);
+        if (is.length) g.innerHTML = `<rect x="${f(l + is[0] * bw)}" y="0" width="${f(is.length * bw)}" height="${h - axis}" class="pick-col"/>`;
+      },
+      info(sel) {
+        const is = idx(sel);
+        if (!is.length) return '';
+        const one = (d) => [d.intake != null ? `${d.intake} ml/kg${d.breast ? ' (and at the breast)' : ''}` : null,
+          d.growth != null ? `${signed(d.growth, 1)} g/kg gained` : null].filter(Boolean).join(' · ');
+        if (is.length === 1) return `${longDay(days[is[0]].date)} (day ${days[is[0]].day_of_life}): ${one(days[is[0]]) || 'nothing logged'}`;
+        const avg = (k) => { const v = is.map((i) => days[i][k]).filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+        const it = avg('intake'), gr = avg('growth');
+        return [it != null ? `${Math.round(it)} ml/kg` : null, gr != null ? `${signed(gr, 1)} g/kg gained` : null].filter(Boolean).join(' · ') + ' a day on average';
+      },
+    };
+  }
+
+  function build() {
+    const pr = data.projection || {};
+    const list = [
+      changeChart(), growthChart(), perKgChart(), tempChart(),
+      bars({
+        title: 'Bottle per day', unit: 'ml', band: true, projection: pr.total_ml,
+        series: [{name: 'breast milk', color: '#2f6f5e', v: (p) => p.breastmilk_ml}, {name: 'formula', color: '#c08a3e', v: (p) => p.formula_ml}],
+        note: ' · band: the daily target, 150–180 ml/kg; in the first days the build-up, 10–20 ml per feed on day 1, 20–30 on day 2 and so on, for the planned number of feeds',
+        info: (p, proj) => `${num(p.total_ml)} ml (${num(p.breastmilk_ml)} breast milk, ${num(p.formula_ml)} formula)` +
+          (p.target_ml ? `, target ${p.target_ml[0]}–${p.target_ml[1]}` : '') + (proj && p.partial ? `, ~${Math.round(proj)} by midnight` : ''),
+      }),
+      bars({
+        title: 'Breast per day', unit: 'min', projection: pr.breast_min,
+        series: [{name: 'left', color: '#7b5ea7', v: (p) => p.breast_left_min}, {name: 'right', color: '#d97a9c', v: (p) => p.breast_right_min}],
+        info: (p) => `${num(p.breast_min)} min (left ${num(p.breast_left_min)}, right ${num(p.breast_right_min)})`,
+      }),
+      bars({
+        title: 'Diapers per day', projection: pr.diapers,
+        series: [{name: 'wet', color: '#4a7fb5', v: (p) => p.wet_only}, {name: 'wet + dirty', color: 'url(#wet-dirty)', v: (p) => p.wet_and_dirty}, {name: 'dirty', color: '#a5531d', v: (p) => p.dirty_only}],
+        info: (p) => `${num(p.diapers)} diapers: ${num(p.wet_only)} wet, ${num(p.wet_and_dirty)} wet + dirty, ${num(p.dirty_only)} dirty`,
+      }),
+      bars({
+        title: 'Feeds per day', projection: pr.feeds,
+        series: [{name: 'feeds', color: '#6b6b70', v: (p) => p.feeds}],
+        info: (p) => `${num(p.feeds)} feeds` + (p.vomit ? `, ${num(p.vomit)} spit-up${p.vomit === 1 ? '' : 's'}` : ''),
+      }),
+      data.periods.some((p) => p.longest_night_gap_min != null) ? bars({
+        title: 'Longest night stretch', unit: 'h',
+        series: [{name: 'between feeds', color: '#5b6fa8', v: (p) => (p.longest_night_gap_min || 0) / 60}],
+        note: ' (overlapping 00:00–05:00, from the end of one feed to the start of the next; the bar of a day is the night before it)',
+        info: (p) => p.longest_night_gap_min != null ? `longest stretch ${hours(p.longest_night_gap_min)}` : 'no night stretch',
+      }) : null,
+    ].filter(Boolean);
+    let html = data.viewer ? '<p class="mut">Up to and including yesterday.</p>' : '';
+    for (const c of list) {
+      html += `<div class="card chart"><h2>${esc(c.title)}</h2>${c.svg}<p class="pick"></p><p class="mut">${c.legend}</p></div>`;
+    }
+    root.innerHTML = html;
+    charts = list.map((c, i) => ({...c, card: root.children[i + (data.viewer ? 1 : 0)]}));
+    show();
+  }
+
+  // Mark the pick (pinned, or under the mouse) in every chart.
+  function show() {
+    const sel = pinned || hover;
+    for (const c of charts) {
+      const g = c.card.querySelector('g.sel'), p = c.card.querySelector('.pick');
+      g.innerHTML = '';
+      for (const el of c.card.querySelectorAll('circle.on')) el.classList.remove('on');
+      p.textContent = '';
+      if (!sel) continue;
+      if (c.mark) c.mark(sel, g);
+      if (sel.at) for (const el of c.card.querySelectorAll(`circle[data-at="${sel.at}"]`)) el.classList.add('on');
+      p.textContent = c.info(sel) || '';
+    }
+  }
+  const pickOf = (el) => ({a: el.dataset.a, b: el.dataset.b, at: el.dataset.at ? Number(el.dataset.at) : null});
+  const same = (x, y) => x && y && x.a === y.a && x.b === y.b && x.at === y.at;
+  root.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-a]');
+    const p = el ? pickOf(el) : null;
+    pinned = !p || same(p, pinned) ? null : p;
+    hover = null;
+    show();
+  });
+  root.addEventListener('pointerover', (e) => {
+    if (e.pointerType !== 'mouse' || pinned) return;
+    const el = e.target.closest('[data-a]');
+    const p = el ? pickOf(el) : null;
+    if (!same(p, hover)) { hover = p; show(); }
+  });
+  root.addEventListener('pointerleave', () => { if (hover) { hover = null; show(); } });
+
+  async function load() {
+    try {
+      const r = await fetch('/api/charts' + (root.dataset.as === 'viewer' ? '?as=viewer' : ''), {cache: 'no-store'});
+      if (r.status === 401) { location.reload(); return; }
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      data = j;
+      build();
+    } catch (e) {
+      if (!data) root.innerHTML = `<div class="card"><p class="warn">Could not load the charts: ${esc(e.message)}</p></div>`;
+    }
+  }
+  liveRefresh = load;
+  load();
+})();
+
 // Live pages (data-live): reload when the log changes (server-sent events),
 // when coming back after a while, and every data-live seconds (if not 0)
 // for the times that move with the clock. Changes in quick succession give
@@ -564,6 +1019,7 @@ if ($('viewas')) {
     clearTimeout(timer);
     if (document.hidden) { wanted = true; return; }
     if (Date.now() < busyUntil || typing()) { timer = setTimeout(reload, 1000); return; }
+    if (liveRefresh) { wanted = false; liveRefresh(); return; }
     location.reload();
   }
   function soon() { wanted = true; clearTimeout(timer); timer = setTimeout(reload, 1000); }

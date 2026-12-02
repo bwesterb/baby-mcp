@@ -137,7 +137,7 @@ pub fn chart_data(
         "to": clock.day(to - 1),
         "bucket": bucket.name(),
         "periods": periods::aggregate(&days, &targets, bucket, &today),
-        "weights": since_birth.iter().filter_map(|e| Some(json!([e.at, e.num("weight_g")?]))).collect::<Vec<_>>(),
+        "weights": weights_json(baby, since_birth),
         "temps": all.iter().filter(|e| e.at >= from && e.at < to).filter_map(|e| Some(json!([e.at, e.num("temp_c")?]))).collect::<Vec<_>>(),
     });
     // Today's expected totals by midnight (days only, not for a viewer):
@@ -165,20 +165,33 @@ pub fn chart_data(
     if let (Some(b), Some(bw)) = (birth, baby.birth_weight_g) {
         out["birth"] = json!(b);
         out["birth_weight_g"] = json!(bw);
-        // Intake and growth per kg, per complete day in the window.
-        let n = days.len();
-        out["per_kg"] = json!(
-            crate::feeding::per_kg_days(clock, b, bw, since_birth, (to - 1).min(t), n)
+        // Intake and growth per kg, per complete day in the window; the
+        // baseline fitted over the last FIT_DAYS days at least, so a short
+        // window doesn't change it.
+        let n = days.len().max(FIT_DAYS);
+        let all_days = crate::feeding::per_kg_days(clock, b, bw, since_birth, (to - 1).min(t), n);
+        let fit = match crate::feeding::fit(&all_days[all_days.len().saturating_sub(FIT_DAYS)..]) {
+            Ok(f) => {
+                json!({"baseline": f.baseline.round(), "cost": (f.cost * 10.0).round() / 10.0, "days": f.days})
+            }
+            Err(e) => json!({"error": e}),
+        };
+        out["per_kg"] = json!({
+            "fit": fit,
+            "fit_from_day": crate::feeding::FIT_FROM_DAY,
+            "days": all_days
                 .into_iter()
                 .filter(|d| clock.date_start(&d.date).is_ok_and(|s| s >= from))
-                .map(|d| json!({"date": d.date, "day_of_life": d.day_of_life, "intake": d.intake, "growth": d.growth, "breast": d.breast}))
-                .collect::<Vec<_>>()
-        );
+                .map(|d| json!({"date": d.date, "day_of_life": d.day_of_life, "intake": d.intake.map(|v| v.round()), "growth": d.growth.map(|v| (v * 10.0).round() / 10.0), "breast": d.breast}))
+                .collect::<Vec<_>>(),
+        });
     }
     if let Some(b) = birth {
-        // The WHO lines from birth to just past the window, per day (per
-        // week over half a year).
-        let end = crate::growth::age_days(b, to.min(t + 1)) + 2;
+        let age = (to.min(t + 1) - b) as f64 / 86400.0;
+        out["age_days"] = json!((age * 100.0).round() / 100.0);
+        // The WHO lines from birth to just past the window (two weeks at
+        // least), per day; per week over half a year.
+        let end = (crate::growth::age_days(b, to.min(t + 1)) + 2).max(14);
         let step = if end > 183 { 7 } else { 1 };
         if let (Some(sex), Some(table)) = (baby.sex, &baby.growth) {
             let ages: Vec<i64> = (0..=end).step_by(step).collect();
@@ -188,13 +201,16 @@ pub fn chart_data(
                 "grams": WHO_LINES.iter().map(|p| ages.iter().map(|d| table.grams_at_percentile(sex, *d, *p).map(|g| g.round())).collect::<Vec<_>>()).collect::<Vec<_>>(),
             });
         }
-        // The change since birth against the reference, for the first month.
+        // The change since birth against the reference: over the first
+        // month, and a week after it.
         if let (Some(d), Some(table)) = (baby.delivery, &baby.change) {
             let span = table.max_day(d);
-            if (from - b) as f64 / 86400.0 <= span {
+            if age <= span + 7.0 {
                 let ages: Vec<f64> = (0..=(span * 4.0) as i64).map(|i| i as f64 / 4.0).collect();
                 let rows: Vec<Vec<f64>> = ages.iter().filter_map(|x| table.at(d, *x)).collect();
                 out["change"] = json!({
+                    "delivery": d.describe(),
+                    "span": span,
                     "percentiles": table.percentiles,
                     "ages": ages,
                     "percent": (0..table.percentiles.len()).map(|k| rows.iter().map(|r| (r[k] * 10.0).round() / 10.0).collect::<Vec<_>>()).collect::<Vec<_>>(),
@@ -203,6 +219,34 @@ pub fn chart_data(
         }
     }
     out
+}
+
+/// Days the per-kg baseline is fitted over.
+const FIT_DAYS: usize = 28;
+
+/// The weighings since birth: when, grams, the WHO percentile, and the
+/// change since birth with its percentile (first month).
+fn weights_json(baby: &Baby, since_birth: &[Entry]) -> Vec<Value> {
+    since_birth
+        .iter()
+        .filter_map(|e| {
+            let g = e.num("weight_g")?;
+            let mut w = json!({"at": e.at, "g": g});
+            if let Some((p, _)) = baby.weight_percentile(g, e.at) {
+                w["who"] = json!(crate::growth::label(p));
+            }
+            if let (Some(b), Some(bw)) = (baby.birth, baby.birth_weight_g) {
+                let pct = 100.0 * (g - bw) / bw;
+                w["change"] = json!((pct * 10.0).round() / 10.0);
+                if let (Some(d), Some(t)) = (baby.delivery, &baby.change)
+                    && let Some(p) = t.percentile(d, (e.at - b) as f64 / 86400.0, pct)
+                {
+                    w["change_p"] = json!(t.label(p));
+                }
+            }
+            Some(w)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -268,7 +312,19 @@ mod tests {
             9,
             "all weighings since birth"
         );
-        assert!(v["per_kg"].as_array().unwrap().len() >= 13);
+        assert!(
+            v["per_kg"]["days"].as_array().unwrap().len() >= 13,
+            "{}",
+            v["per_kg"]
+        );
+        assert!(v["per_kg"]["fit"].is_object());
+        let w = &v["weights"][8];
+        assert!(
+            w["g"].is_number() && w["who"].is_string() && w["change"].is_number(),
+            "{w}"
+        );
+        assert!(v["change"].is_null(), "day 59: past the first month");
+        assert!(v["who"]["grams"][2].as_array().unwrap().len() >= 60);
         // A viewer: no projection.
         let v = chart_data(
             &clock,
