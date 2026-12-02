@@ -857,47 +857,78 @@ if ($('charts')) (() => {
   // The picked day on an axis of days since birth.
   const ageMark = (x, top, bottom) => (sel, g) => {
     const a = (start(sel.a) - data.birth) / 86400, z = (next(sel.b) - data.birth) / 86400;
-    const x0 = Math.max(x(Math.max(a, 0)), x(0)), x1 = Math.min(x(z), W - 8);
+    const x0 = Math.max(x(Math.max(a, 0)), x(0), 40), x1 = Math.min(x(z), W - 8);
     if (x1 > x0) g.innerHTML = `<rect x="${f(x0)}" y="${top}" width="${f(Math.max(x1 - x0, 2))}" height="${bottom - top}" class="pick-col"/>`;
   };
+
+  // The window as ages since birth: [first, last] in days; `end` is
+  // whether it reaches now (then a little room after today).
+  function ageWindow(cap = Infinity) {
+    const a0 = Math.max(0, (start(data.from) - data.birth) / 86400);
+    const now = (data.now - data.birth) / 86400;
+    const end = next(data.to) > data.now;
+    let a1 = end ? now + 2 : (next(data.to) - data.birth) / 86400;
+    a1 = Math.min(Math.max(a1, a0 + 3), cap);
+    return [a0, a1];
+  }
+  // Ticks for ages: every few days, weeks or months, depending on the span.
+  function ageTicks(a0, a1) {
+    const span = a1 - a0, out = [];
+    if (span <= 24) {
+      const step = span <= 10 ? 1 : span <= 16 ? 2 : 3;
+      for (let d = Math.ceil(a0 / step) * step; d <= a1; d += step) out.push([d, d ? `day ${d}` : 'birth']);
+    } else if (span <= 70) {
+      for (let k = Math.ceil(a0 / 7); k * 7 <= a1; k++) out.push([k * 7, k ? `${k}w` : 'birth']);
+    } else {
+      const month = 365.25 / 12, every = span > 15 * month ? 2 : 1;
+      for (let m = Math.ceil(a0 / month / every) * every; m * month <= a1; m += every) out.push([m * month, m ? `${m}m` : 'birth']);
+    }
+    return out;
+  }
+  // The weighings to draw on [a0, a1]: those in it, and one either side
+  // so the line runs to the edges (clipped there).
+  function within(pts, a0, a1) {
+    const i = pts.findIndex((p) => p[0] >= a0), j = pts.findLastIndex((p) => p[0] <= a1);
+    const lo = i < 0 ? pts.length - 1 : Math.max(0, i - 1), hi = j < 0 ? 0 : Math.min(pts.length - 1, j + 1);
+    return {lo, hi, inside: pts.filter((p) => p[0] >= a0 && p[0] <= a1)};
+  }
+  const clip = (id, l, top, r, bottom) => `<defs><clipPath id="${id}"><rect x="${l - 5}" y="${top - 5}" width="${r - l + 10}" height="${bottom - top + 10}"/></clipPath></defs>`;
 
   function growthChart() {
     if (!data.birth) return null;
     const ws = weighings();
     if (!ws.length) return null;
     const pts = ws.map((w) => [(w.at - data.birth) / 86400, w.g]);
+    const [a0, a1] = ageWindow();
     const who = data.who;
-    const span = who ? who.ages[who.ages.length - 1] : Math.max(Math.floor(data.age_days) + 2, 14);
-    const curve = (k) => who ? who.ages.map((d, j) => [d, who.grams[k][j]]).filter((p) => p[1] != null) : [];
+    const curve = (k) => who ? who.ages.map((d, j) => [d, who.grams[k][j]]).filter((p) => p[1] != null && p[0] >= Math.floor(a0) && p[0] <= Math.ceil(a1)) : [];
     const [p3, p15, p50, p85, p97] = [0, 1, 2, 3, 4].map(curve);
-    const ys = [...pts.map((p) => p[1]), ...p3.map((p) => p[1]), ...p97.map((p) => p[1])];
-    const lo = Math.floor((Math.min(...ys) - 100) / 500) * 500, hi = Math.ceil((Math.max(...ys) + 100) / 500) * 500;
+    const near = within(pts, a0, a1);
+    const ys = [...near.inside.map((p) => p[1]), ...p3.map((p) => p[1]), ...p97.map((p) => p[1])];
+    if (!ys.length) ys.push(...pts.slice(near.lo, near.hi + 1).map((p) => p[1]));
+    const range = Math.max(...ys) - Math.min(...ys);
+    const unit = range > 3000 ? 500 : range > 1200 ? 250 : 100;
+    const lo = Math.floor((Math.min(...ys) - unit / 2) / unit) * unit, hi = Math.ceil((Math.max(...ys) + unit / 2) / unit) * unit;
     const h = 220, b = 20, l = 44;
-    const x = (d) => l + d / span * (W - l - 8), y = (g) => 8 + (hi - g) / (hi - lo) * (h - b - 8);
+    const x = (d) => l + (d - a0) / (a1 - a0) * (W - l - 8), y = (g) => 8 + (hi - g) / (hi - lo) * (h - b - 8);
     const line = (c) => c.map(([d, g]) => `${f(x(d))},${f(y(g))}`).join(' ');
     const band = (a, z) => line([...a, ...z.slice().reverse()]);
-    let s = svgOpen(h, 'Weight against the WHO growth standard');
-    const step = hi - lo > 4000 ? 1000 : 500;
+    let s = svgOpen(h, 'Weight against the WHO growth standard') + clip('clip-growth', l, 8, W - 8, h - b);
+    const step = gridStep(hi - lo, 5);
     for (let g = Math.ceil(lo / step) * step; g <= hi; g += step) {
-      s += `<line x1="${l}" x2="${W - 8}" y1="${f(y(g))}" y2="${f(y(g))}" stroke="currentColor" stroke-opacity=".08"/><text x="2" y="${f(y(g) + 4)}">${(g / 1000).toFixed(step >= 1000 ? 0 : 1)} kg</text>`;
+      s += `<line x1="${l}" x2="${W - 8}" y1="${f(y(g))}" y2="${f(y(g))}" stroke="currentColor" stroke-opacity=".08"/><text x="2" y="${f(y(g) + 4)}">${(g / 1000).toFixed(step >= 1000 ? 0 : step >= 100 ? 1 : 2)} kg</text>`;
     }
-    const ticks = [];
-    if (span <= 70) for (let k = 0; k * 7 <= span; k++) ticks.push([k * 7, k ? `${k}w` : 'birth']);
-    else {
-      const month = 365.25 / 12, every = span > 15 * month ? 2 : 1;
-      for (let m = 0; m * month <= span; m += every) ticks.push([m * month, m ? `${m}m` : 'birth']);
-    }
-    for (const [d, label] of ticks) s += `<text x="${f(x(d))}" y="${h - 4}" text-anchor="${d ? 'middle' : 'start'}">${label}</text>`;
-    s += '<g class="sel"></g>';
+    for (const [d, label] of ageTicks(a0, a1)) s += `<text x="${f(x(d))}" y="${h - 4}" text-anchor="${x(d) < l + 20 ? 'start' : x(d) > W - 30 ? 'end' : 'middle'}">${label}</text>`;
+    s += '<g class="sel"></g><g clip-path="url(#clip-growth)">';
     if (p50.length) {
       s += `<polygon points="${band(p3, p97)}" fill="#2f6f5e" fill-opacity=".10"/><polygon points="${band(p15, p85)}" fill="#2f6f5e" fill-opacity=".14"/>`;
       s += `<polyline points="${line(p50)}" fill="none" stroke="#2f6f5e" stroke-opacity=".6" stroke-dasharray="4 4"/>`;
     }
-    const age = data.age_days;
-    if (age - pts[pts.length - 1][0] >= 1) s += todayMarker(x(age), 8, h - b);
-    s += `<polyline points="${line(pts)}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
-    ws.forEach((w, i) => { s += dot(x(pts[i][0]), y(w.g), w, weighingText(ws, i)); });
-    s += '</svg>';
+    const age = (data.now - data.birth) / 86400;
+    if (age >= a0 && age <= a1 && age - pts[pts.length - 1][0] >= 1) s += todayMarker(x(age), 8, h - b);
+    s += `<polyline points="${line(pts.slice(near.lo, near.hi + 1))}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
+    ws.forEach((w, i) => { if (pts[i][0] >= a0 - 1e-6 && pts[i][0] <= a1) s += dot(x(pts[i][0]), y(w.g), w, weighingText(ws, i)); });
+    s += '</g></svg>';
     return {
       title: '⚖️ Growth', svg: s, mark: ageMark(x, 8, h - b),
       legend: p50.length ? 'Red: weighings. Bands: WHO weight-for-age P3–P97 and P15–P85; dashed: median. A reference, not a diagnosis.'
@@ -909,39 +940,40 @@ if ($('charts')) (() => {
   function changeChart() {
     const c = data.change;
     if (!c || !data.birth) return null;
-    const age = data.age_days, span = c.span;
+    const span = c.span;
+    const [a0, a1] = ageWindow(span);
+    if (a0 >= span) return null; // past the first month: only the WHO chart applies
     const ws = weighings();
-    const pts = ws.map((w) => [(w.at - data.birth) / 86400, w.change || 0]).filter(([d]) => d <= span);
-    const show = Math.min(Math.max(Math.ceil(age) + 3, 14), span);
+    const pts = ws.map((w) => [(w.at - data.birth) / 86400, w.change || 0]);
     const n = c.percentiles.length;
-    const shown = c.ages.map((d, j) => [d, j]).filter(([d]) => d <= show + 1e-9);
+    const shown = c.ages.map((d, j) => [d, j]).filter(([d]) => d >= a0 - 0.25 && d <= a1 + 0.25);
     const col = (k) => shown.map(([d, j]) => [d, c.percent[k][j]]);
-    const ys = [...shown.flatMap(([, j]) => c.percent.map((r) => r[j])), ...pts.map((p) => p[1])];
+    const near = within(pts, a0, a1);
+    const ys = [...shown.flatMap(([, j]) => c.percent.map((r) => r[j])), ...near.inside.map((p) => p[1])];
     const lo = Math.floor(Math.min(...ys) - 1), hi = Math.ceil(Math.max(...ys) + 1);
     const h = 220, b = 20, l = 40;
-    const x = (d) => l + d / show * (W - l - 8), y = (v) => 8 + (hi - v) / (hi - lo) * (h - b - 8);
+    const x = (d) => l + (d - a0) / (a1 - a0) * (W - l - 8), y = (v) => 8 + (hi - v) / (hi - lo) * (h - b - 8);
     const line = (p) => p.map(([d, v]) => `${f(x(d))},${f(y(v))}`).join(' ');
     const band = (a, z) => line([...a, ...z.slice().reverse()]);
-    let s = svgOpen(h, 'Weight change since birth');
+    let s = svgOpen(h, 'Weight change since birth') + clip('clip-change', l, 8, W - 8, h - b);
     const step = hi - lo > 20 ? 5 : 2;
     for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
       s += `<line x1="${l}" x2="${W - 8}" y1="${f(y(v))}" y2="${f(y(v))}" stroke="currentColor" stroke-opacity="${v === 0 ? '.35' : '.08'}"/><text x="2" y="${f(y(v) + 4)}">${v > 0 ? '+' : ''}${v}%</text>`;
     }
-    for (let d = 0; d <= show; d += 7) {
-      s += `<text x="${f(x(d))}" y="${h - 4}" text-anchor="${x(d) > W - 30 ? 'end' : d ? 'middle' : 'start'}">${d ? 'day ' + d : 'birth'}</text>`;
-    }
-    s += '<g class="sel"></g>';
+    for (const [d, label] of ageTicks(a0, a1)) s += `<text x="${f(x(d))}" y="${h - 4}" text-anchor="${x(d) < l + 20 ? 'start' : x(d) > W - 30 ? 'end' : 'middle'}">${label}</text>`;
+    s += '<g class="sel"></g><g clip-path="url(#clip-change)">';
     if (n >= 7) {
       s += `<polygon points="${band(col(0), col(n - 1))}" fill="#4a7fb5" fill-opacity=".10"/><polygon points="${band(col(2), col(n - 3))}" fill="#4a7fb5" fill-opacity=".14"/>`;
     }
-    const mid = Math.max(0, c.percentiles.indexOf(50));
-    s += `<polyline points="${line(col(c.percentiles.includes(50) ? mid : Math.floor(n / 2)))}" fill="none" stroke="#4a7fb5" stroke-opacity=".7" stroke-dasharray="4 4"/>`;
-    if (age <= show && (!pts.length || age - pts[pts.length - 1][0] >= 1)) s += todayMarker(x(age), 8, h - b);
-    s += `<polyline points="${line(pts)}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
+    const mid = c.percentiles.includes(50) ? c.percentiles.indexOf(50) : Math.floor(n / 2);
+    s += `<polyline points="${line(col(mid))}" fill="none" stroke="#4a7fb5" stroke-opacity=".7" stroke-dasharray="4 4"/>`;
+    const age = (data.now - data.birth) / 86400;
+    if (age >= a0 && age <= a1 && (!pts.length || age - pts[pts.length - 1][0] >= 1)) s += todayMarker(x(age), 8, h - b);
+    s += `<polyline points="${line(pts.slice(near.lo, near.hi + 1))}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
     ws.forEach((w, i) => {
-      if (!w.birth && pts[i]) s += dot(x(pts[i][0]), y(pts[i][1]), w, `day ${f(pts[i][0])}: ${signed(w.change, 1)}%${w.change_p ? ' · ' + w.change_p : ''}`);
+      if (!w.birth && pts[i][0] >= a0 && pts[i][0] <= a1) s += dot(x(pts[i][0]), y(pts[i][1]), w, `day ${f(pts[i][0])}: ${signed(w.change, 1)}%${w.change_p ? ' · ' + w.change_p : ''}`);
     });
-    s += '</svg>';
+    s += '</g></svg>';
     const lbl = (k) => `P${c.percentiles[k]}`;
     const bands = n >= 7 ? `Bands: ${lbl(0)}–${lbl(n - 1)} and ${lbl(2)}–${lbl(n - 3)}, dashed` : 'Dashed';
     return {
