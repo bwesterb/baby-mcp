@@ -1118,10 +1118,10 @@ if ($('charts')) (() => {
     } catch (e) { cache[bucket] = null; }
     if (cache[bucket]) repaintAll();
   }
-  async function load() {
+  async function load() { // whether it worked
     try {
-      const r = await fetch(`/api/charts?from=birth&bucket=day${asViewer()}`, {cache: 'no-store'});
-      if (r.status === 401) { location.reload(); return; }
+      const r = await fetch(`/api/charts?from=birth&bucket=day${asViewer()}`, {cache: 'no-store', signal: AbortSignal.timeout(15000)});
+      if (r.status === 401) { location.reload(); return false; }
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
       data = j;
@@ -1129,8 +1129,10 @@ if ($('charts')) (() => {
       // Weeks and months again too, when next looked at.
       for (const b of ['week', 'month']) if (got(b)) delete cache[b];
       build();
+      return true;
     } catch (e) {
       if (!data) root.innerHTML = `<div class="card"><p class="warn">Could not load the charts: ${esc(e.message)}</p></div>`;
+      return false;
     }
   }
   let resizeTimer = null;
@@ -1139,36 +1141,67 @@ if ($('charts')) (() => {
   load();
 })();
 
-// Live pages (data-live): reload when the log changes (server-sent events),
-// when coming back after a while, and every data-live seconds (if not 0)
-// for the times that move with the clock. Changes in quick succession give
-// one reload, a second after the last; never while touching, scrolling or
-// typing. The page knows the log's version it was made from: on (re)connect
-// the server says the current one, so changes missed meanwhile still count.
+// Live pages (data-live): refresh when the log changes (server-sent events)
+// and when what is shown is more than data-live seconds old, for the times
+// that move with the clock. A burst of changes gives one refresh, a second
+// after the last; never while typing, nor while touching or scrolling,
+// unless just back from being away. A phone may freeze the page without a
+// word and wake it with a dead connection or no network yet, so this goes
+// by the clock instead of by events, and tries until it worked.
 (() => {
   const b = document.body;
   if (!b.dataset.live || !('EventSource' in window)) return;
   const every = Number(b.dataset.live) * 1000;
-  const mine = b.dataset.version;
-  let busyUntil = 0, wanted = false, timer = null, hiddenAt = null;
+  let version = b.dataset.version; // the log's, as last heard
+  let shownAt = Date.now(); // when what is shown was loaded
+  let awakeAt = Date.now(); // when this last ran with the page in view
+  let changedAt = 0, busyUntil = 0, retryAt = 0, back = false, running = false, es = null;
   for (const ev of ['pointerdown', 'touchstart', 'wheel', 'keydown', 'scroll']) {
     addEventListener(ev, () => { busyUntil = Date.now() + 2000; }, {passive: true, capture: true});
   }
   const typing = () => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
-  function reload() {
-    clearTimeout(timer);
-    if (document.hidden) { wanted = true; return; }
-    if (Date.now() < busyUntil || typing()) { timer = setTimeout(reload, 1000); return; }
-    if (liveRefresh) { wanted = false; liveRefresh(); return; }
-    location.reload();
+  const changed = (e) => { version = e.data; changedAt = Date.now(); };
+  function connect() {
+    if (es) es.close();
+    es = new EventSource('/events');
+    // On (re)connecting the server says the current version, so changes
+    // missed meanwhile still count.
+    es.addEventListener('hello', (e) => { if (e.data !== version) changed(e); });
+    es.addEventListener('changed', changed);
   }
-  function soon() { wanted = true; clearTimeout(timer); timer = setTimeout(reload, 1000); }
-  const es = new EventSource('/events');
-  es.addEventListener('hello', (e) => { if (e.data !== mine) soon(); });
-  es.addEventListener('changed', soon);
-  if (every > 0) setInterval(() => { if (!document.hidden) reload(); }, every);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { hiddenAt = Date.now(); return; }
-    if (wanted || (hiddenAt && Date.now() - hiddenAt > 60000)) reload();
-  });
+  async function refresh() {
+    running = true;
+    const from = Date.now();
+    try {
+      if (liveRefresh) {
+        if (!await liveRefresh()) throw new Error('not loaded');
+        shownAt = from;
+        if (changedAt <= from) changedAt = 0;
+        back = false;
+        if (es.readyState === EventSource.CLOSED) connect();
+      } else {
+        // Is the server there? A reload without network gives an error page.
+        const r = await fetch('/icon-32.png', {method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(5000)});
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        location.reload();
+        await new Promise((done) => setTimeout(done, 10000)); // still here: again
+      }
+    } catch (e) { retryAt = Date.now() + 2000; }
+    running = false;
+  }
+  function check() {
+    if (document.hidden) return;
+    const now = Date.now(), old = every > 0 && now - shownAt > every;
+    if (now - awakeAt > 30000) { // was away: the connection may be dead
+      connect();
+      back = old;
+    }
+    awakeAt = now;
+    if (running || now < retryAt || typing() || (now < busyUntil && !back)) return;
+    if (old || (changedAt && now - changedAt > 1000)) refresh();
+  }
+  connect();
+  setInterval(check, 1000);
+  document.addEventListener('visibilitychange', check);
+  for (const ev of ['pageshow', 'focus', 'online']) addEventListener(ev, check);
 })();

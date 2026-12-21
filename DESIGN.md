@@ -262,8 +262,11 @@ Passkey session required. English labels. *(v1)*
   so every writer counts), and the page reloads a second after the last of
   a burst, not while being touched, scrolled or typed in; the page knows the
   log's version it shows, so changes missed in the background count when it
-  reconnects. It also reloads when coming back after more than a minute,
-  and every minute for the times that move with the clock. A *viewer* sees
+  reconnects. It also reloads whenever it is more than a minute old, for the
+  times that move with the clock. That goes by the clock, checked every
+  second and on waking, since a phone may freeze the page without telling it;
+  after being away it doesn't wait for scrolling to stop, and without network
+  it keeps trying. A *viewer* sees
   only the charts.
 - **Charts** (`/charts`; days and times in the configured time zone, wherever
   the phone is): weight change since birth and the WHO growth chart

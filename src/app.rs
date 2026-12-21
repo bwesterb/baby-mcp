@@ -58,7 +58,11 @@ impl App {
         };
         // Every row written to the log, from MCP, the web or anything else
         // using this connection, tells the open pages.
-        let version = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1));
+        // Counted from the start time, so that a page from before a restart
+        // never takes the new count for its own.
+        let version = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(
+            crate::time::now() as u64 * 1000,
+        ));
         let (changes, _) = tokio::sync::broadcast::channel(16);
         {
             let (version, changes) = (version.clone(), changes.clone());
