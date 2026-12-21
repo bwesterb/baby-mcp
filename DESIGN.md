@@ -392,7 +392,13 @@ days 10 ml × day of life per feed up to 10 ml more (day 1 = the birth day, as
 the kraamzorg counts), for the planned number of feeds (the aim, else 8, at
 least the NVK minimum), then 150–180 ml per kg per day, the build-up applying
 until it reaches the per-kg level. The target is the middle of that band (as
-drawn on the bottle chart). Feeds per day: the median of the last three full
+drawn on the bottle chart). The band stops at 960 ml a day, the AAP's
+"usually no more than" 32 ounces: the most the app aims for, not a limit on
+what she may drink (the JGZ guideline *Voeding en eetgedrag* sees no evidence
+for a maximum, and looks at growth instead). All of the guidance ends at 6
+months (amounts, day plan, NVK minimum and its warnings, breast side): the
+JGZ's 150 ml/kg is for the first half year, then solid food comes in. What
+remains is her rhythm's estimate of the next feed. Feeds per day: the median of the last three full
 days, kept between the NVK minimum and 10.
 
 The amount comes from a plan for the feeding day (07:00 to 07:00). The night

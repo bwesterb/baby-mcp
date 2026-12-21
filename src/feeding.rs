@@ -4,7 +4,8 @@
 //! The rules of thumb (no official guideline; see DESIGN.md):
 //! - first week: per feed about 10 ml × day of life (start ~10 ml, +10 ml a day);
 //! - after that: 150 ml per kg of body weight per day (range 150–180);
-//!   the build-up applies until it reaches the per-kg level.
+//!   the build-up applies until it reaches the per-kg level;
+//! - never aiming for more than 960 ml a day, and only until 6 months.
 //!
 //! Only bottle millilitres are known; intake at the breast is not measured.
 //! The plan of the nurse, midwife or doctor always takes precedence.
@@ -15,6 +16,13 @@ use serde_json::{Value, json};
 
 pub const ML_PER_KG: f64 = 150.0;
 pub const ML_PER_KG_HIGH: f64 = 180.0;
+/// The most to aim for in a day: the AAP's "usually no more than" 32 ounces.
+/// Not a limit on what she may drink: the JGZ guideline (Voeding en
+/// eetgedrag) sees no evidence for a maximum.
+pub const ML_PER_DAY_MAX: f64 = 960.0;
+/// The guidance ends at this age: the JGZ's 150 ml/kg is for the first half
+/// year, and then solid food comes in; the NVK minimum is for newborns.
+const GUIDANCE_MONTHS: i64 = 6;
 const RAMP_ML_PER_DAY_OF_LIFE: f64 = 10.0;
 const FEEDS_MAX: f64 = 10.0;
 const FEEDS_DEFAULT: f64 = 8.0;
@@ -117,16 +125,23 @@ pub struct Inputs<'a> {
     pub entries: &'a [Entry],
 }
 
+/// Whether the guidance (still) applies at `t`: until GUIDANCE_MONTHS old.
+fn applies(clock: &Clock, birth: i64, t: i64) -> bool {
+    t < crate::entries::day_plus(clock, birth, jiff::Span::new().months(GUIDANCE_MONTHS))
+}
+
 /// The daily target band (ml) for a day of life, weight and planned feeds:
 /// in the first days the build-up, 10 ml × day of life per feed up to 10 ml
 /// more (the range Dutch hospital leaflets give); capped by and then
-/// 150–180 ml/kg.
+/// 150–180 ml/kg, at most ML_PER_DAY_MAX.
 pub fn band(day_of_life: i64, weight_g: f64, feeds: f64) -> (f64, f64) {
     let per_feed = RAMP_ML_PER_DAY_OF_LIFE * day_of_life as f64;
     let kg = weight_g / 1000.0;
     (
-        (per_feed * feeds).min(ML_PER_KG * kg),
-        ((per_feed + RAMP_ML_PER_DAY_OF_LIFE) * feeds).min(ML_PER_KG_HIGH * kg),
+        (per_feed * feeds).min(ML_PER_KG * kg).min(ML_PER_DAY_MAX),
+        ((per_feed + RAMP_ML_PER_DAY_OF_LIFE) * feeds)
+            .min(ML_PER_KG_HIGH * kg)
+            .min(ML_PER_DAY_MAX),
     )
 }
 
@@ -193,7 +208,7 @@ pub fn weighings(birth: i64, birth_weight: f64, entries: &[Entry]) -> Vec<(i64, 
 /// 150–180 ml/kg. A fixed number of feeds keeps the band even: the advice is
 /// per feed, not about how often she happened to drink. The weight is
 /// interpolated between `weighings` (the last one after it). None before
-/// birth.
+/// birth and once the guidance has ended.
 pub fn target_band(
     clock: &Clock,
     birth: i64,
@@ -203,7 +218,7 @@ pub fn target_band(
     aim: Option<f64>,
 ) -> Option<(f64, f64)> {
     let end = clock.next_day_start(start);
-    if end <= birth {
+    if end <= birth || !applies(clock, birth, start) {
         return None;
     }
     let mid = start + (end - start) / 2;
@@ -366,14 +381,19 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
     let (lo, hi) = band(dol, i.weight_g, planned);
     let target = (lo + hi) / 2.0;
     let range = Some((lo, hi));
-    let basis = if lo < ML_PER_KG * kg - 0.5 {
+    let basis = if lo < (ML_PER_KG * kg).min(ML_PER_DAY_MAX) - 0.5 {
         format!(
             "middle of the first-days build-up: {:.0}–{:.0} ml per feed on day {dol} × {planned:.0} planned feeds",
             RAMP_ML_PER_DAY_OF_LIFE * dol as f64,
             RAMP_ML_PER_DAY_OF_LIFE * (dol + 1) as f64
         )
     } else {
-        format!("middle of {ML_PER_KG:.0}–{ML_PER_KG_HIGH:.0} ml/kg/day × {kg:.2} kg")
+        let most = if ML_PER_KG_HIGH * kg > ML_PER_DAY_MAX {
+            format!(", aiming for at most {ML_PER_DAY_MAX:.0} ml a day")
+        } else {
+            String::new()
+        };
+        format!("middle of {ML_PER_KG:.0}–{ML_PER_KG_HIGH:.0} ml/kg/day × {kg:.2} kg{most}")
     };
 
     // What was given in the last 24 hours.
@@ -875,7 +895,8 @@ pub fn warnings(
     out
 }
 
-/// Feeding guidance for the status, or None without birth and weight.
+/// Feeding guidance for the status, or None without birth and weight, or
+/// once she is too old for it.
 /// `last_weight` is the last weighing: grams and when.
 /// `entries`: from at least four days before the start of today, up to now.
 pub fn for_status(
@@ -890,6 +911,9 @@ pub fn for_status(
     else {
         return None;
     };
+    if !applies(clock, birth, now) {
+        return None;
+    }
     let mut g = guidance(
         clock,
         &Inputs {
@@ -1222,6 +1246,45 @@ mod tests {
             target_band(&clock, birth, 3900.0, &w, day("2025-10-29"), Some(7.0)),
             None
         );
+    }
+
+    #[test]
+    fn older_babies() {
+        // Heavier: up to 960 ml a day, not 150–180 ml/kg without end.
+        assert_eq!(band(100, 5000.0, 8.0), (750.0, 900.0));
+        assert_eq!(band(100, 6000.0, 8.0), (900.0, 960.0));
+        assert_eq!(band(150, 8000.0, 8.0), (960.0, 960.0));
+        let clock = Clock::new("Europe/Amsterdam").unwrap();
+        let at = |s: &str| clock.parse(s, 0).unwrap();
+        // Born 31 Aug: 6 months on the last day of February.
+        let birth = at("2025-08-31 16:40");
+        let baby = Baby {
+            name: "B".into(),
+            birth: Some(birth),
+            birth_weight_g: Some(3900.0),
+            sex: None,
+            growth: None,
+            delivery: None,
+            change: None,
+            aim_feeds_per_day: None,
+            feed_prep_s: 0,
+        };
+        let es = [entry(
+            at("2026-02-27 08:00"),
+            json!({"bottle_formula_ml": 150}),
+        )];
+        let g = |now: &str| for_status(&clock, &baby, Some((8000.0, birth)), &es, at(now));
+        let before = g("2026-02-27 23:59").unwrap();
+        assert_eq!(before.target, 960.0);
+        assert!(before.basis.contains("at most 960 ml"), "{}", before.basis);
+        assert!(g("2026-02-28 00:00").is_none(), "no targets or warnings");
+        // The chart's band ends on the same day.
+        let w = [(birth, 3900.0)];
+        let day = |d: &str| {
+            let start = clock.date_start(d).unwrap();
+            target_band(&clock, birth, 3900.0, &w, start, None)
+        };
+        assert!(day("2026-02-27").is_some() && day("2026-02-28").is_none());
     }
 
     #[test]

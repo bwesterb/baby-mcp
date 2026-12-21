@@ -68,7 +68,9 @@ takes precedence.
 
 - **Next feed**: the median recent gap (at most what the aim of feeds a
   day allows); the amount from a first-week build-up
-  (about 10 ml × day of life per feed), then 150 ml/kg/day.
+  (about 10 ml × day of life per feed), then 150–180 ml/kg/day, aiming for at
+  most 960 ml a day. The amounts and the feeding minimum end at 6 months, when
+  solid food comes in.
 - **Feeding minimum**: the NVK advice for healthy term babies (*Advies ten
   aanzien van wakker maken van pasgeborenen voor voeding*, 2016): minimum feeds
   per 24 h and longest pause by age and weight, with an optional higher aim.

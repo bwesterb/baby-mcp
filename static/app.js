@@ -916,7 +916,7 @@ if ($('charts')) (() => {
       bars({
         key: 'bottle', title: 'Bottle per day', unit: 'ml', band: true, projection: pr.total_ml,
         series: [{name: 'breast milk', color: '#2f6f5e', v: (p) => p.breastmilk_ml}, {name: 'formula', color: '#c08a3e', v: (p) => p.formula_ml}],
-        note: ' · band: the daily target, 150–180 ml/kg; in the first days the build-up, 10–20 ml per feed on day 1, 20–30 on day 2 and so on, for the planned number of feeds',
+        note: ' · band: the daily target, 150–180 ml/kg (at most 960 ml), until 6 months; in the first days the build-up, 10–20 ml per feed on day 1, 20–30 on day 2 and so on, for the planned number of feeds',
         info: (p, proj) => `${num(p.total_ml)} ml (${num(p.breastmilk_ml)} breast milk, ${num(p.formula_ml)} formula)` +
           (p.target_ml ? `, target ${p.target_ml[0]}–${p.target_ml[1]}` : '') + (proj ? `, ~${Math.round(proj)} by midnight` : ''),
       }),

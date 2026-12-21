@@ -76,7 +76,7 @@ fn attention_schema() -> Value {
 fn status_description() -> String {
     use crate::feeding::{DAY_FROM_HOUR, NIGHT_FROM_HOUR};
     format!(
-        "Everything about now, each part with its basis; empty parts are left out (counts of 0, no warnings). next_feed: `at` to feed (her rhythm, or earlier to reach the day's total: `why`), `start_at` = at minus prep (diaper first), amount, latest. sleep_facing.next: the side to put her down facing after the next feed. Also diapers, weight, totals, feeding_guidance, bath, vitamins. \
+        "Everything about now, each part with its basis; empty parts left out (counts of 0, no warnings). next_feed: `at` to feed (her rhythm, or earlier to reach the day's total: `why`), `start_at` = at minus prep (diaper first), amount, latest. sleep_facing.next: the side to put her down facing after the next feed. Also diapers, weight, totals, feeding_guidance (until 6 months), bath, vitamins. \
 Rules: day plan {DAY_FROM_HOUR:02}:00–{DAY_FROM_HOUR:02}:00, the night from {NIGHT_FROM_HOUR:02}:00 left to her. Minimum: NVK 2016 (waking newborns to feed). Bath: two a week, alternating with and without soap, due 3.5 days after the last (a sponge wash doesn't count), reminded at 18:00. Vitamins (RIVM): K daily from day 8 to 12 weeks unless {:.0} ml formula a day; D daily from day 8 to 4 years. Sleep: alternate the side the face is turned to after every feed. Growth: WHO weight-for-age (ignores the first days' loss); the change since birth against newborns of the same delivery mode (Paul et al. 2016). References, not a diagnosis.",
         crate::entries::VITAMIN_K_FORMULA_ML
     )
