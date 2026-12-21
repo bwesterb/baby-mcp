@@ -74,6 +74,21 @@ pub struct Notice {
     pub by: Option<i64>,
 }
 
+impl Notice {
+    /// The one sent to try out a device.
+    pub fn test(name: &str) -> Notice {
+        Notice {
+            kind: "test",
+            key: String::new(),
+            title: format!("🔔 {name}: test"),
+            body: "Notifications work on this device.".into(),
+            url: "/notifications".into(),
+            ttl: 600,
+            by: None,
+        }
+    }
+}
+
 /// What is due now, for everyone (before choices and deduplication).
 pub fn due(
     c: &Connection,

@@ -56,13 +56,13 @@ pub async fn charts(
         // Since birth (the last 14 days when it isn't known).
         Some("birth") => match baby.birth {
             Some(b) => clock.day_start(b).min(to - 1),
-            None => crate::web::add_days(clock, to - 1, -13),
+            None => en::add_days(clock, to - 1, -13),
         },
         Some(d) => match clock.date_start(d) {
             Ok(s) => s,
             Err(e) => return bad(e),
         },
-        None => crate::web::add_days(clock, to - 1, -13),
+        None => en::add_days(clock, to - 1, -13),
     };
     // Nothing before the day she was born.
     let from = match baby.birth {
@@ -248,14 +248,11 @@ fn weights_json(baby: &Baby, since_birth: &[Entry]) -> Vec<Value> {
             if let Some((p, _)) = baby.weight_percentile(g, e.at) {
                 w["who"] = json!(crate::growth::label(p));
             }
-            if let (Some(b), Some(bw)) = (baby.birth, baby.birth_weight_g) {
-                let pct = 100.0 * (g - bw) / bw;
+            if let Some(pct) = baby.pct_since_birth(g) {
                 w["change"] = json!((pct * 10.0).round() / 10.0);
-                if let (Some(d), Some(t)) = (baby.delivery, &baby.change)
-                    && let Some(p) = t.percentile(d, (e.at - b) as f64 / 86400.0, pct)
-                {
-                    w["change_p"] = json!(t.label(p));
-                }
+            }
+            if let Some((_, _, label)) = baby.change_percentile(g, e.at) {
+                w["change_p"] = json!(label);
             }
             Some(w)
         })

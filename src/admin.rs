@@ -258,15 +258,7 @@ pub fn run(cfg: &Config, cmd: Cmd) -> Result<(), String> {
                 .db
                 .run(|c| en::user_by_name(c, &name))?
                 .ok_or_else(|| format!("no user {name:?}"))?;
-            let n = crate::notify::Notice {
-                kind: "test",
-                key: String::new(),
-                title: format!("🔔 {}: test", app.cfg.baby.name),
-                body: "Notifications work on this device.".into(),
-                url: "/notifications".into(),
-                ttl: 600,
-                by: None,
-            };
+            let n = crate::notify::Notice::test(&app.cfg.baby.name);
             let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
             let sent = rt.block_on(crate::notify::deliver(
                 &app,

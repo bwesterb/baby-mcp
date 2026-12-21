@@ -1,7 +1,7 @@
 //! The notifications page, the push endpoints, and the service worker.
 
 use crate::app::App;
-use crate::auth::{User, same_origin, session_user, to_login};
+use crate::auth::{User, json_err, own_form, own_script, server_err, session_user, to_login};
 use crate::html::{self, Page, esc};
 use crate::notify::{self, KINDS, Notice};
 use crate::time::now;
@@ -24,8 +24,23 @@ fn require(app: &App, headers: &HeaderMap) -> Result<User, Response> {
 }
 
 /// A parent, for the JSON endpoints.
-fn parent(app: &App, headers: &HeaderMap) -> Option<User> {
-    session_user(app, headers).filter(|u| !u.viewer)
+fn parent(app: &App, headers: &HeaderMap) -> Result<User, Response> {
+    session_user(app, headers)
+        .filter(|u| !u.viewer)
+        .ok_or_else(|| {
+            json_err(
+                StatusCode::UNAUTHORIZED,
+                "unauthorized",
+                "log in first (as a parent)",
+            )
+        })
+}
+
+/// A parent, asking from our own pages: for the JSON endpoints that change
+/// something.
+fn parent_here(app: &App, headers: &HeaderMap) -> Result<User, Response> {
+    own_script(app, headers)?;
+    parent(app, headers)
 }
 
 /// A short name for a device from its User-Agent.
@@ -63,11 +78,8 @@ fn device_label(headers: &HeaderMap) -> String {
 /// A device: id, label, added, last delivered, last error.
 type Device = (i64, String, i64, Option<i64>, Option<String>);
 
-pub async fn page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    let user = match require(&app, &headers) {
-        Ok(u) => u,
-        Err(r) => return r,
-    };
+pub async fn page(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Response> {
+    let user = require(&app, &headers)?;
     let data = app.db.with(|c| {
         let vapid = crate::push::vapid(c)?;
         let prefs: Vec<bool> = KINDS.iter().map(|(k, _, _)| notify::wants(c, user.id, k)).collect::<rusqlite::Result<_>>()?;
@@ -76,10 +88,8 @@ pub async fn page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
             st.query_map([user.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
         Ok((vapid.public, prefs, devices))
     });
-    let (key, prefs, devices) = match data {
-        Ok(d) => d,
-        Err(e) => return html::error_page(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
-    };
+    let (key, prefs, devices) =
+        data.map_err(|e| html::error_page(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()))?;
     let mut body = format!(
         r#"<div class="card" id="push" data-key="{}"><h1>🔔 Notifications</h1><div class="head"><p id="dev" class="mut">Checking…</p><div class="btns"><button id="on" class="primary" hidden>Turn on</button><button id="off" hidden>Turn off</button><button id="test" hidden>Send test</button></div></div><p id="status"></p></div>"#,
         esc(&key)
@@ -140,14 +150,12 @@ pub async fn page(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
         body += "</table>";
     }
     body += "</div>";
-    html::render(Page {
+    Ok(html::render(Page {
         title: "Notifications · baby-mcp",
         body,
         nav: Some(&user.display_name),
-        live: None,
-        viewer: false,
-        footer_extra: String::new(),
-    })
+        ..Default::default()
+    }))
 }
 
 #[derive(Deserialize)]
@@ -161,23 +169,14 @@ pub async fn save_pref(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<PrefBody>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return crate::auth::json_err(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "cross-site request refused",
-        );
-    }
-    let Some(user) = parent(&app, &headers) else {
-        return crate::auth::json_err(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "log in first (as a parent)",
-        );
-    };
+) -> Result<Response, Response> {
+    let user = parent_here(&app, &headers)?;
     if !KINDS.iter().any(|(k, _, _)| *k == b.kind) {
-        return crate::auth::json_err(StatusCode::BAD_REQUEST, "bad_request", "unknown kind");
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            "bad_request",
+            "unknown kind",
+        ));
     }
     let r = app.db.with(|c| {
         c.execute(
@@ -186,14 +185,8 @@ pub async fn save_pref(
             params![user.id, b.kind, b.enabled as i64],
         )
     });
-    match r {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
-        Err(e) => crate::auth::json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            &e.to_string(),
-        ),
-    }
+    r.map_err(server_err)?;
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 #[derive(Deserialize)]
@@ -205,21 +198,16 @@ pub async fn remove(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Form(f): Form<RemoveForm>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return html::error_page(StatusCode::FORBIDDEN, "Cross-site request refused.");
-    }
-    let user = match require(&app, &headers) {
-        Ok(u) => u,
-        Err(r) => return r,
-    };
+) -> Result<Response, Response> {
+    own_form(&app, &headers)?;
+    let user = require(&app, &headers)?;
     let _ = app.db.with(|c| {
         c.execute(
             "DELETE FROM push_subscription WHERE id = ?1 AND user_id = ?2",
             params![f.id, user.id],
         )
     });
-    Redirect::to("/notifications").into_response()
+    Ok(Redirect::to("/notifications").into_response())
 }
 
 #[derive(Deserialize)]
@@ -238,38 +226,25 @@ pub async fn subscribe(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<SubscribeBody>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return crate::auth::json_err(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "cross-site request refused",
-        );
-    }
-    let Some(user) = parent(&app, &headers) else {
-        return crate::auth::json_err(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "log in first (as a parent)",
-        );
-    };
+) -> Result<Response, Response> {
+    let user = parent_here(&app, &headers)?;
     let Some(keys) = b.keys else {
-        return crate::auth::json_err(
+        return Err(json_err(
             StatusCode::BAD_REQUEST,
             "bad_request",
             "subscription without keys",
-        );
+        ));
     };
     if !b.endpoint.starts_with("https://")
         || b.endpoint.len() > 2048
         || keys.p256dh.len() > 200
         || keys.auth.len() > 100
     {
-        return crate::auth::json_err(
+        return Err(json_err(
             StatusCode::BAD_REQUEST,
             "bad_request",
             "invalid subscription",
-        );
+        ));
     }
     let label = device_label(&headers);
     let r = app.db.with(|c| {
@@ -279,14 +254,8 @@ pub async fn subscribe(
             params![user.id, b.endpoint, keys.p256dh, keys.auth, label, now()],
         )
     });
-    match r {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
-        Err(e) => crate::auth::json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            &e.to_string(),
-        ),
-    }
+    r.map_err(server_err)?;
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
 #[derive(Deserialize)]
@@ -298,58 +267,24 @@ pub async fn unsubscribe(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<UnsubscribeBody>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return crate::auth::json_err(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "cross-site request refused",
-        );
-    }
-    let Some(user) = parent(&app, &headers) else {
-        return crate::auth::json_err(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "log in first (as a parent)",
-        );
-    };
+) -> Result<Response, Response> {
+    let user = parent_here(&app, &headers)?;
     let _ = app.db.with(|c| {
         c.execute(
             "DELETE FROM push_subscription WHERE endpoint = ?1 AND user_id = ?2",
             params![b.endpoint, user.id],
         )
     });
-    Json(json!({ "ok": true })).into_response()
+    Ok(Json(json!({ "ok": true })).into_response())
 }
 
-pub async fn test(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if !same_origin(&app, &headers) {
-        return crate::auth::json_err(
-            StatusCode::FORBIDDEN,
-            "forbidden",
-            "cross-site request refused",
-        );
-    }
-    let Some(user) = parent(&app, &headers) else {
-        return crate::auth::json_err(
-            StatusCode::UNAUTHORIZED,
-            "unauthorized",
-            "log in first (as a parent)",
-        );
-    };
-    let n = Notice {
-        kind: "test",
-        key: String::new(),
-        title: format!("🔔 {}: test", app.cfg.baby.name),
-        body: "Notifications work on this device.".into(),
-        url: "/notifications".into(),
-        ttl: 600,
-        by: None,
-    };
-    match notify::deliver(&app, &app.push_client, user.id, &n, "test").await {
-        Ok(sent) => Json(json!({ "sent": sent })).into_response(),
-        Err(e) => crate::auth::json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &e),
-    }
+pub async fn test(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Response> {
+    let user = parent_here(&app, &headers)?;
+    let n = Notice::test(&app.cfg.baby.name);
+    let sent = notify::deliver(&app, &app.push_client, user.id, &n, "test")
+        .await
+        .map_err(server_err)?;
+    Ok(Json(json!({ "sent": sent })).into_response())
 }
 
 /// The text of a pushed message, fetched by the service worker. The id (only
@@ -371,23 +306,19 @@ pub async fn message(State(app): State<Arc<App>>, Path(id): Path<String>) -> Res
             }
             ([(header::CACHE_CONTROL, "no-store")], Json::<Value>(v)).into_response()
         }
-        _ => crate::auth::json_err(StatusCode::NOT_FOUND, "not_found", "no such message"),
+        _ => json_err(StatusCode::NOT_FOUND, "not_found", "no such message"),
     }
 }
 
 /// The app icon's badge: count and what it counts (session required).
-pub async fn badge(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if parent(&app, &headers).is_none() {
-        return crate::auth::json_err(StatusCode::UNAUTHORIZED, "unauthorized", "log in first");
-    }
-    match notify::current(&app, now()) {
-        Ok((items, groups)) => (
-            [(header::CACHE_CONTROL, "no-store")],
-            Json(json!({ "count": items.len(), "items": items, "groups": groups })),
-        )
-            .into_response(),
-        Err(e) => crate::auth::json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &e),
-    }
+pub async fn badge(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Response> {
+    parent(&app, &headers)?;
+    let (items, groups) = notify::current(&app, now()).map_err(server_err)?;
+    Ok((
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({ "count": items.len(), "items": items, "groups": groups })),
+    )
+        .into_response())
 }
 
 const SW_JS: &str = r#"// baby-mcp service worker: shows pushed notifications. No caching.

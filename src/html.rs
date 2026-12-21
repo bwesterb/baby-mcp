@@ -58,6 +58,7 @@ fn footer(extra: &str) -> String {
     )
 }
 
+#[derive(Default)]
 pub struct Page<'a> {
     pub title: &'a str,
     pub body: String,
@@ -122,13 +123,22 @@ pub fn error_page(status: StatusCode, msg: &str) -> Response {
             r#"<div class="card"><h1>Cannot continue</h1><p>{}</p></div>"#,
             esc(msg)
         ),
-        nav: None,
-        live: None,
-        viewer: false,
-        footer_extra: String::new(),
+        ..Default::default()
     });
     *r.status_mut() = status;
     r
+}
+
+/// A piece of a page, for the script to put in place.
+pub fn fragment(html: String) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 /// Content version of the CSS and JS, for cache-busting URLs.

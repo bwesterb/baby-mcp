@@ -36,19 +36,6 @@ const PER_FEED_BACK: i64 = 2 * 86400;
 /// (a few ml would otherwise move "feed by" 2 hours earlier).
 const FEEDS_SLACK: f64 = 0.2;
 
-fn median_f(mut v: Vec<f64>) -> Option<f64> {
-    if v.is_empty() {
-        return None;
-    }
-    v.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    let n = v.len();
-    Some(if n % 2 == 1 {
-        v[n / 2]
-    } else {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
-    })
-}
-
 fn round5(x: f64) -> f64 {
     (x / 5.0).round() * 5.0
 }
@@ -170,6 +157,16 @@ pub fn interpolated_weight(weights: &[(i64, f64)], t: i64) -> Option<f64> {
     Some(a.1 + (b.1 - a.1) * (t - a.0) as f64 / (b.0 - a.0).max(1) as f64)
 }
 
+/// The weight for a day: in the middle of it, else the last known by its end.
+fn day_weight(weights: &[(i64, f64)], start: i64, end: i64, birth_weight: f64) -> f64 {
+    interpolated_weight(weights, start + (end - start) / 2).unwrap_or_else(|| {
+        weights
+            .iter()
+            .rfind(|w| w.0 <= end)
+            .map_or(birth_weight, |w| w.1)
+    })
+}
+
 /// Weighings since birth, starting with the birth weight, sorted by time.
 /// Several weighings at the same time are averaged.
 pub fn weighings(birth: i64, birth_weight: f64, entries: &[Entry]) -> Vec<(i64, f64)> {
@@ -210,13 +207,7 @@ pub fn target_band(
         return None;
     }
     let mid = start + (end - start) / 2;
-    let weight = interpolated_weight(weighings, mid).unwrap_or_else(|| {
-        weighings
-            .iter()
-            .rfind(|w| w.0 <= end)
-            .map(|w| w.1)
-            .unwrap_or(birth_weight)
-    });
+    let weight = day_weight(weighings, start, end, birth_weight);
     let min = nvk_minimum(
         (mid - birth).max(0) as f64 / 86400.0,
         Some(birth_weight),
@@ -267,14 +258,7 @@ pub fn per_kg_days(
             interpolated_weight(&weights, start),
             interpolated_weight(&weights, end),
         );
-        // The weight to divide by: the middle of the day, else the last known.
-        let kg = interpolated_weight(&weights, start + (end - start) / 2).unwrap_or_else(|| {
-            weights
-                .iter()
-                .rfind(|w| w.0 <= end)
-                .map(|w| w.1)
-                .unwrap_or(birth_weight)
-        }) / 1000.0;
+        let kg = day_weight(&weights, start, end, birth_weight) / 1000.0;
         let ml: f64 = day.iter().map(|e| bottle_ml(e)).sum();
         out.push(PerKgDay {
             date: clock.day(start),
@@ -373,7 +357,7 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
         i.weight_g,
     );
     let floor = min.feeds.max(i.aim_feeds.unwrap_or(0.0)).min(FEEDS_MAX);
-    let feeds = median_f(per_day.clone())
+    let feeds = percentile(per_day.clone(), 50.0)
         .map(|m| m.clamp(floor, FEEDS_MAX))
         .unwrap_or(FEEDS_DEFAULT.max(floor));
 
@@ -651,7 +635,7 @@ pub fn day_plan(
         morning = clock.at_hour(clock.day_start(morning) - 3600, DAY_FROM_HOUR);
     }
     let night_hours = (24 - NIGHT_FROM_HOUR + DAY_FROM_HOUR) as f64;
-    let night_expected = median_f(nights.clone()).unwrap_or(target * night_hours / 24.0);
+    let night_expected = percentile(nights.clone(), 50.0).unwrap_or(target * night_hours / 24.0);
     let given = smoothed_ml(&feeds, day_start, i64::MAX);
     let remaining = target - night_expected - given;
     // What she usually manages in one feed: bottle-only feeds (at the breast

@@ -68,9 +68,41 @@ pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(|(_, v)| v.to_string())
 }
 
+/// Something went wrong here, as a JSON error.
+pub(crate) fn server_err(e: impl std::fmt::Display) -> Response {
+    json_err(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "server_error",
+        &e.to_string(),
+    )
+}
+
 /// Browser POSTs must come from our own pages.
-pub fn same_origin(app: &App, headers: &HeaderMap) -> bool {
+fn same_origin(app: &App, headers: &HeaderMap) -> bool {
     headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) == Some(app.cfg.origin())
+}
+
+/// Refuses a form post from another site, with a page.
+pub fn own_form(app: &App, headers: &HeaderMap) -> Result<(), Response> {
+    if same_origin(app, headers) {
+        return Ok(());
+    }
+    Err(html::error_page(
+        StatusCode::FORBIDDEN,
+        "Cross-site request refused.",
+    ))
+}
+
+/// Refuses a script's request from another site, with a JSON error.
+pub fn own_script(app: &App, headers: &HeaderMap) -> Result<(), Response> {
+    if same_origin(app, headers) {
+        return Ok(());
+    }
+    Err(json_err(
+        StatusCode::FORBIDDEN,
+        "forbidden",
+        "cross-site request refused",
+    ))
 }
 
 fn cors(mut r: Response) -> Response {
@@ -175,6 +207,14 @@ impl Mem {
         self.authz.retain(|_, (t, _)| t.elapsed() < PENDING_TTL);
         self.codes.retain(|_, (t, _)| t.elapsed() < CODE_TTL);
     }
+
+    /// Keeps the state of a ceremony until its second step; returns its id.
+    fn begin(&mut self, c: Ceremony) -> String {
+        self.gc();
+        let id = random_token(16);
+        self.ceremonies.insert(id.clone(), (Instant::now(), c));
+        id
+    }
 }
 
 // ------------------------------------------------------------- sessions
@@ -215,6 +255,15 @@ fn new_session(app: &App, user_id: i64) -> Result<String, String> {
         })
         .map_err(err)?;
     Ok(session_cookie(&tok))
+}
+
+/// Logs a user in: a new session's cookie, and where the page goes next.
+fn logged_in(app: &App, user_id: i64, next: &str) -> Result<Response, Response> {
+    let set = new_session(app, user_id).map_err(server_err)?;
+    let mut r = Json(json!({"redirect": next})).into_response();
+    r.headers_mut()
+        .insert(header::SET_COOKIE, HeaderValue::from_str(&set).unwrap());
+    Ok(r)
 }
 
 fn session_cookie(tok: &str) -> String {
@@ -299,10 +348,8 @@ fn safe_next(next: Option<&String>) -> String {
     }
 }
 
-pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response {
-    if !same_origin(&app, &headers) {
-        return html::error_page(StatusCode::FORBIDDEN, "Cross-site request refused.");
-    }
+pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Response, Response> {
+    own_form(&app, &headers)?;
     if let Some(tok) = cookie(&headers, SESSION_COOKIE) {
         let _ = app
             .db
@@ -315,7 +362,7 @@ pub async fn logout(State(app): State<Arc<App>>, headers: HeaderMap) -> Response
             "baby_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
         ),
     );
-    r
+    Ok(r)
 }
 
 // ------------------------------------------------------------- passkey login
@@ -329,10 +376,7 @@ pub async fn login_page(Query(q): Query<HashMap<String, String>>) -> Response {
 <div class="row"><button class="primary" id="login" data-next="{}">Log in with passkey</button></div><div id="status"></div></div>"#,
             esc(&next)
         ),
-        nav: None,
-        live: None,
-        viewer: false,
-        footer_extra: String::new(),
+        ..Default::default()
     })
 }
 
@@ -345,49 +389,30 @@ pub async fn login_begin(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<LoginBegin>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return json_err(StatusCode::FORBIDDEN, "forbidden", "cross-site request");
-    }
-    match app
+) -> Result<Response, Response> {
+    own_script(&app, &headers)?;
+    let enrolled: i64 = app
         .db
-        .with(|c| c.query_row("SELECT count(*) FROM passkey", [], |r| r.get::<_, i64>(0)))
-    {
-        Ok(0) => {
-            return json_err(
-                StatusCode::BAD_REQUEST,
-                "no_passkeys",
-                "no passkeys enrolled yet; run `baby-mcp user add`",
-            );
-        }
-        Ok(_) => {}
-        Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &err(e)),
+        .with(|c| c.query_row("SELECT count(*) FROM passkey", [], |r| r.get(0)))
+        .map_err(|e| server_err(err(e)))?;
+    if enrolled == 0 {
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            "no_passkeys",
+            "no passkeys enrolled yet; run `baby-mcp user add`",
+        ));
     }
     // Discoverable: the browser offers the passkeys it has for this site, so
     // the page doesn't hand out the ids of every enrolled one.
-    match app.wa.start_discoverable_authentication() {
-        Ok((opts, state)) => {
-            let id = random_token(16);
-            let mut m = app.mem();
-            m.gc();
-            m.ceremonies.insert(
-                id.clone(),
-                (
-                    Instant::now(),
-                    Ceremony::Login {
-                        state,
-                        next: safe_next(b.next.as_ref()),
-                    },
-                ),
-            );
-            Json(json!({"id": id, "options": opts})).into_response()
-        }
-        Err(e) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            &e.to_string(),
-        ),
-    }
+    let (opts, state) = app
+        .wa
+        .start_discoverable_authentication()
+        .map_err(server_err)?;
+    let id = app.mem().begin(Ceremony::Login {
+        state,
+        next: safe_next(b.next.as_ref()),
+    });
+    Ok(Json(json!({"id": id, "options": opts})).into_response())
 }
 
 #[derive(Deserialize)]
@@ -396,29 +421,34 @@ pub struct Finish {
     credential: Value,
 }
 
+/// The browser's credential from a ceremony's second step.
+fn credential<T: serde::de::DeserializeOwned>(v: Value) -> Result<T, Response> {
+    serde_json::from_value(v)
+        .map_err(|e| json_err(StatusCode::BAD_REQUEST, "bad_credential", &e.to_string()))
+}
+
 pub async fn login_finish(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<Finish>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return json_err(StatusCode::FORBIDDEN, "forbidden", "cross-site request");
-    }
+) -> Result<Response, Response> {
+    own_script(&app, &headers)?;
     let cer = app.mem().ceremonies.remove(&b.id);
     let Some((_, Ceremony::Login { state, next })) = cer else {
-        return json_err(
+        return Err(json_err(
             StatusCode::BAD_REQUEST,
             "expired",
             "login expired; try again",
-        );
+        ));
     };
-    let cred: PublicKeyCredential = match serde_json::from_value(b.credential) {
-        Ok(c) => c,
-        Err(e) => return json_err(StatusCode::BAD_REQUEST, "bad_credential", &e.to_string()),
-    };
+    let cred: PublicKeyCredential = credential(b.credential)?;
     // Which passkey (and whose) it says it is; then verify it with that one.
     let Ok((handle, cred_id)) = app.wa.identify_discoverable_authentication(&cred) else {
-        return json_err(StatusCode::BAD_REQUEST, "bad_credential", "no user handle");
+        return Err(json_err(
+            StatusCode::BAD_REQUEST,
+            "bad_credential",
+            "no user handle",
+        ));
     };
     let key = cred_key(&CredentialID::from(cred_id.to_vec()));
     let found = app.db.with(|c| {
@@ -436,55 +466,43 @@ pub async fn login_finish(
         .optional()
     });
     let Ok(Some((pk_id, user_id, raw))) = found else {
-        return json_err(StatusCode::FORBIDDEN, "denied", "unknown passkey");
+        return Err(json_err(StatusCode::FORBIDDEN, "denied", "unknown passkey"));
     };
     let Ok(mut pk) = serde_json::from_str::<Passkey>(&raw) else {
-        return json_err(
+        return Err(json_err(
             StatusCode::INTERNAL_SERVER_ERROR,
             "server_error",
             "stored passkey unreadable",
-        );
+        ));
     };
     if handle != user_uuid(user_id) {
-        return json_err(StatusCode::FORBIDDEN, "denied", "passkey of another user");
+        return Err(json_err(
+            StatusCode::FORBIDDEN,
+            "denied",
+            "passkey of another user",
+        ));
     }
-    let res = match app
+    let res = app
         .wa
         .finish_discoverable_authentication_v2(&cred, state, &pk)
-    {
-        Ok(r) => r,
-        Err(e) => {
+        .map_err(|e| {
             eprintln!("login: passkey verification failed: {e}");
-            return json_err(
+            json_err(
                 StatusCode::FORBIDDEN,
                 "denied",
                 "passkey verification failed",
-            );
-        }
-    };
-    {
-        pk.update_credential(&res);
-        let _ = app.db.with(|c| {
-            c.execute(
-                "UPDATE passkey SET credential = ?1, last_used = ?2 WHERE id = ?3",
-                params![
-                    serde_json::to_string(&pk).unwrap_or(raw.clone()),
-                    now(),
-                    pk_id
-                ],
             )
-        });
-    }
-    match new_session(&app, user_id) {
-        Ok(set) => {
-            eprintln!("login: user {user_id} with passkey {pk_id}");
-            let mut r = Json(json!({"redirect": next})).into_response();
-            r.headers_mut()
-                .insert(header::SET_COOKIE, HeaderValue::from_str(&set).unwrap());
-            r
-        }
-        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &e),
-    }
+        })?;
+    pk.update_credential(&res);
+    let _ = app.db.with(|c| {
+        c.execute(
+            "UPDATE passkey SET credential = ?1, last_used = ?2 WHERE id = ?3",
+            params![serde_json::to_string(&pk).unwrap_or(raw), now(), pk_id],
+        )
+    });
+    let r = logged_in(&app, user_id, &next)?;
+    eprintln!("login: user {user_id} with passkey {pk_id}");
+    Ok(r)
 }
 
 // ------------------------------------------------------------- enrollment
@@ -535,10 +553,7 @@ pub async fn enroll_page(
             esc(&display),
             esc(&token)
         ),
-        nav: None,
-        live: None,
-        viewer: false,
-        footer_extra: String::new(),
+        ..Default::default()
     })
 }
 
@@ -552,24 +567,22 @@ pub async fn enroll_begin(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<EnrollBegin>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return json_err(StatusCode::FORBIDDEN, "forbidden", "cross-site request");
-    }
+) -> Result<Response, Response> {
+    own_script(&app, &headers)?;
     let name = b.name.trim().to_string();
     if name.is_empty() || name.len() > 60 {
-        return json_err(
+        return Err(json_err(
             StatusCode::BAD_REQUEST,
             "bad_name",
             "give the passkey a name of at most 60 characters",
-        );
+        ));
     }
     let Some((user_id, display)) = enroll_user(&app, &b.token) else {
-        return json_err(
+        return Err(json_err(
             StatusCode::FORBIDDEN,
             "expired",
             "enrollment link invalid or expired",
-        );
+        ));
     };
     let existing: Vec<CredentialID> = app
         .db
@@ -583,48 +596,29 @@ pub async fn enroll_begin(
         .filter_map(|s| serde_json::from_str::<Passkey>(s).ok())
         .map(|p| p.cred_id().clone())
         .collect();
-    match app
+    let (opts, state) = app
         .wa
         .start_passkey_registration(user_uuid(user_id), &display, &display, Some(existing))
-    {
-        Ok((opts, state)) => {
-            // Discoverable passkeys only: login offers no credential ids.
-            let mut opts = json!(opts);
-            opts["publicKey"]["authenticatorSelection"]["residentKey"] = json!("required");
-            opts["publicKey"]["authenticatorSelection"]["requireResidentKey"] = json!(true);
-            let id = random_token(16);
-            let mut m = app.mem();
-            m.gc();
-            m.ceremonies.insert(
-                id.clone(),
-                (
-                    Instant::now(),
-                    Ceremony::Enroll {
-                        state,
-                        user_id,
-                        token_hash: sha256_hex(&b.token),
-                        name,
-                    },
-                ),
-            );
-            Json(json!({"id": id, "options": opts})).into_response()
-        }
-        Err(e) => json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            &e.to_string(),
-        ),
-    }
+        .map_err(server_err)?;
+    // Discoverable passkeys only: login offers no credential ids.
+    let mut opts = json!(opts);
+    opts["publicKey"]["authenticatorSelection"]["residentKey"] = json!("required");
+    opts["publicKey"]["authenticatorSelection"]["requireResidentKey"] = json!(true);
+    let id = app.mem().begin(Ceremony::Enroll {
+        state,
+        user_id,
+        token_hash: sha256_hex(&b.token),
+        name,
+    });
+    Ok(Json(json!({"id": id, "options": opts})).into_response())
 }
 
 pub async fn enroll_finish(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Json(b): Json<Finish>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return json_err(StatusCode::FORBIDDEN, "forbidden", "cross-site request");
-    }
+) -> Result<Response, Response> {
+    own_script(&app, &headers)?;
     let cer = app.mem().ceremonies.remove(&b.id);
     let Some((
         _,
@@ -636,26 +630,23 @@ pub async fn enroll_finish(
         },
     )) = cer
     else {
-        return json_err(
+        return Err(json_err(
             StatusCode::BAD_REQUEST,
             "expired",
             "enrollment expired; reload the page",
-        );
+        ));
     };
-    let cred: RegisterPublicKeyCredential = match serde_json::from_value(b.credential) {
-        Ok(c) => c,
-        Err(e) => return json_err(StatusCode::BAD_REQUEST, "bad_credential", &e.to_string()),
-    };
-    let pk = match app.wa.finish_passkey_registration(&cred, &state) {
-        Ok(p) => p,
-        Err(e) => {
-            return json_err(
+    let cred: RegisterPublicKeyCredential = credential(b.credential)?;
+    let pk = app
+        .wa
+        .finish_passkey_registration(&cred, &state)
+        .map_err(|e| {
+            json_err(
                 StatusCode::BAD_REQUEST,
                 "denied",
                 &format!("passkey verification failed: {e}"),
-            );
-        }
-    };
+            )
+        })?;
     let stored = app.db.with(|c| {
         let tx = c.transaction()?;
         let n = tx.execute(
@@ -671,27 +662,15 @@ pub async fn enroll_finish(
         tx.commit()?;
         Ok(n == 1)
     });
-    match stored {
-        Ok(true) => {}
-        Ok(false) => {
-            return json_err(
-                StatusCode::FORBIDDEN,
-                "expired",
-                "enrollment link was already used or expired",
-            );
-        }
-        Err(e) => return json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &err(e)),
+    if !stored.map_err(|e| server_err(err(e)))? {
+        return Err(json_err(
+            StatusCode::FORBIDDEN,
+            "expired",
+            "enrollment link was already used or expired",
+        ));
     }
     eprintln!("enroll: passkey for user {user_id}");
-    match new_session(&app, user_id) {
-        Ok(set) => {
-            let mut r = Json(json!({"redirect": "/"})).into_response();
-            r.headers_mut()
-                .insert(header::SET_COOKIE, HeaderValue::from_str(&set).unwrap());
-            r
-        }
-        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &e),
-    }
+    logged_in(&app, user_id, "/")
 }
 
 // ------------------------------------------------------------- OAuth: metadata & registration
@@ -824,11 +803,7 @@ pub async fn register(State(app): State<Arc<App>>, body: axum::body::Bytes) -> R
         )
     });
     if let Err(e) = res {
-        return cors(json_err(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            &err(e),
-        ));
+        return cors(server_err(err(e)));
     }
     eprintln!("oauth: registered client {id} ({name})");
     let mut out = json!({
@@ -986,10 +961,7 @@ pub async fn authorize(
             host = esc(&host),
             rid = esc(&rid)
         ),
-        nav: None,
-        live: None,
-        viewer: false,
-        footer_extra: String::new(),
+        ..Default::default()
     })
 }
 
@@ -1003,22 +975,23 @@ pub async fn authorize_decide(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
     Form(f): Form<Decide>,
-) -> Response {
-    if !same_origin(&app, &headers) {
-        return html::error_page(StatusCode::FORBIDDEN, "Cross-site request refused.");
-    }
+) -> Result<Response, Response> {
+    own_form(&app, &headers)?;
     let Some(user) = session_user(&app, &headers).filter(|u| !u.viewer) else {
-        return html::error_page(StatusCode::FORBIDDEN, "Not logged in (as a parent).");
+        return Err(html::error_page(
+            StatusCode::FORBIDDEN,
+            "Not logged in (as a parent).",
+        ));
     };
     let Some((_, p)) = app.mem().authz.remove(&f.rid) else {
-        return html::error_page(
+        return Err(html::error_page(
             StatusCode::BAD_REQUEST,
             "This request expired; start again from Claude.",
-        );
+        ));
     };
     let iss = app.cfg.origin().to_string();
     if f.decision != "allow" {
-        return Redirect::to(&with_params(
+        return Ok(Redirect::to(&with_params(
             &p.redirect_uri,
             &[
                 ("error", "access_denied"),
@@ -1026,7 +999,7 @@ pub async fn authorize_decide(
                 ("iss", &iss),
             ],
         ))
-        .into_response();
+        .into_response());
     }
     let code = random_token(32);
     app.mem().codes.insert(
@@ -1045,11 +1018,11 @@ pub async fn authorize_decide(
         "oauth: user {} approved client {} ({})",
         user.id, p.client_id, p.client_name
     );
-    Redirect::to(&with_params(
+    Ok(Redirect::to(&with_params(
         &p.redirect_uri,
         &[("code", &code), ("state", &p.state), ("iss", &iss)],
     ))
-    .into_response()
+    .into_response())
 }
 
 // ------------------------------------------------------------- OAuth: token
@@ -1172,10 +1145,9 @@ pub async fn token(
         let user_id = match get("grant_type") {
             "authorization_code" => {
                 let code = app.mem().codes.remove(get("code"));
-                let Some((t, code)) = code.filter(|(t, _)| t.elapsed() < CODE_TTL) else {
+                let Some((_, code)) = code.filter(|(t, _)| t.elapsed() < CODE_TTL) else {
                     return Ok(Err((StatusCode::BAD_REQUEST, "invalid_grant", "unknown or expired code".into())));
                 };
-                let _ = t;
                 if code.client_id != cid {
                     return Ok(Err((StatusCode::BAD_REQUEST, "invalid_grant", "code was issued to another client".into())));
                 }
@@ -1226,7 +1198,7 @@ pub async fn token(
     let mut resp = match r {
         Ok(Ok(v)) => Json(v).into_response(),
         Ok(Err((s, code, desc))) => json_err(s, code, &desc),
-        Err(e) => json_err(StatusCode::INTERNAL_SERVER_ERROR, "server_error", &err(e)),
+        Err(e) => server_err(err(e)),
     };
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

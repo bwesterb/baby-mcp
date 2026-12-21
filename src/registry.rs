@@ -182,6 +182,22 @@ pub fn get(name: &str) -> Option<&'static Field> {
     FIELDS.iter().find(|f| f.name == name)
 }
 
+/// The names of `fields`, in the registry's order.
+pub fn in_order<'a>(fields: impl Iterator<Item = &'a String>) -> Vec<&'a String> {
+    let mut keys: Vec<&String> = fields.collect();
+    keys.sort_by_key(|k| {
+        (
+            FIELDS
+                .iter()
+                .position(|f| f.name == *k)
+                .unwrap_or(usize::MAX),
+            *k,
+        )
+    });
+    keys.dedup();
+    keys
+}
+
 /// The groups the given fields belong to, each once, in group order.
 pub fn groups(fields: &serde_json::Map<String, Value>) -> Vec<Group> {
     let mut g: Vec<Group> = fields

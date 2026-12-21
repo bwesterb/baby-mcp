@@ -412,19 +412,20 @@ impl Baby {
         Some((crate::growth::percentile(z), z))
     }
 
+    /// Percentage weight change since birth.
+    pub fn pct_since_birth(&self, grams: f64) -> Option<f64> {
+        let bw = self.birth_weight_g.filter(|b| *b > 0.0)?;
+        Some(100.0 * (grams - bw) / bw)
+    }
+
     /// Percentage weight change since birth at time `t`, and its percentile
     /// among newborns with the same delivery mode (first month only).
     pub fn change_percentile(&self, grams: f64, t: i64) -> Option<(f64, f64, String)> {
-        let (birth, bw, d, table) = (
-            self.birth?,
-            self.birth_weight_g?,
-            self.delivery?,
-            self.change.as_ref()?,
-        );
-        if t < birth || bw <= 0.0 {
+        let (birth, d, table) = (self.birth?, self.delivery?, self.change.as_ref()?);
+        if t < birth {
             return None;
         }
-        let change = 100.0 * (grams - bw) / bw;
+        let change = self.pct_since_birth(grams)?;
         let p = table.percentile(d, (t - birth) as f64 / 86400.0, change)?;
         Some((change, p, table.label(p)))
     }
@@ -523,6 +524,11 @@ pub const VITAMINS: [(&str, &str, &str); 2] = [("k", "vitamin_k", "K"), ("d", "v
 /// enough); judged on the day before, so it holds for the whole day.
 pub const VITAMIN_K_FORMULA_ML: f64 = 500.0;
 pub const VITAMIN_REMIND_HOUR: i64 = 18;
+
+/// The start of the day `n` days after the day of `t`.
+pub(crate) fn add_days(clock: &Clock, t: i64, n: i64) -> i64 {
+    day_plus(clock, t, jiff::Span::new().days(n))
+}
 
 /// The start of the local day `span` after the local day of `t`.
 pub(crate) fn day_plus(clock: &Clock, t: i64, span: jiff::Span) -> i64 {
