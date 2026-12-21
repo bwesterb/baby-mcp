@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::status::{Bath, SleepFacing, Vitamins};
+use crate::time::fmt_dur;
 
 /// One "what's next" tile: the expected time (or that it is overdue), and
 /// small, when it last happened.

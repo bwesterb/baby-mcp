@@ -8,7 +8,7 @@ use crate::entries::{
     attention, feed_episodes, feed_gap, last_where, list, user_names, view,
 };
 use crate::feeding::Guidance;
-use crate::time::{Clock, fmt_dur};
+use crate::time::{Clock, fmt_age, fmt_dur};
 use rusqlite::Connection;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -265,7 +265,7 @@ impl Status {
             );
         }
         if let Some(b) = baby.birth {
-            out["age"] = json!(fmt_dur(now - b));
+            out["age"] = json!(fmt_age(clock, b, now));
         }
         if let Some(bw) = baby.birth_weight_g {
             out["birth_weight_g"] = json!(bw);

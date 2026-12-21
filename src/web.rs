@@ -11,7 +11,7 @@ use crate::auth::{User, own_form, session_user, to_login};
 use crate::entries::{self as en, BY_AGENT, NewEntry};
 use crate::html::{self, Page, esc};
 use crate::status::Status;
-use crate::time::{Clock, fmt_dur, now};
+use crate::time::{Clock, fmt_age, now};
 use axum::extract::{Form, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -366,7 +366,7 @@ pub async fn status(
         r#"<div class="card top"><h1>{}</h1><span class="mut">{}{}</span></div>"#,
         esc(&app.cfg.baby.name),
         baby.birth
-            .map(|b| format!("{} old · ", fmt_dur(t - b)))
+            .map(|b| format!("{} old · ", fmt_age(clock, b, t)))
             .unwrap_or_default(),
         esc(&clock.fmt(t))
     );

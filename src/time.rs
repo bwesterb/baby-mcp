@@ -135,9 +135,56 @@ pub fn fmt_dur(secs: i64) -> String {
     }
 }
 
+/// Age as people say it, in calendar days: "5 days", "7 weeks and 3 days"
+/// until 6 months, "8 months and 1 day", and from 2 years "2 years and 3 months".
+pub fn fmt_age(clock: &Clock, birth: i64, t: i64) -> String {
+    let (b, d) = (clock.zoned(birth).date(), clock.zoned(t.max(birth)).date());
+    let since = |unit| d.since((unit, b)).expect("dates in range");
+    let days = since(jiff::Unit::Day).get_days();
+    let s = since(jiff::Unit::Year);
+    let months = i32::from(s.get_years()) * 12 + s.get_months();
+    let (a, b) = if months >= 24 {
+        ((months / 12, "year"), (months % 12, "month"))
+    } else if months >= 6 {
+        ((months, "month"), (s.get_days(), "day"))
+    } else {
+        ((days / 7, "week"), (days % 7, "day"))
+    };
+    let say = |(n, unit): (i32, &str)| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+    match (a.0, b.0) {
+        (0, _) => say(b),
+        (_, 0) => say(a),
+        _ => format!("{} and {}", say(a), say(b)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ages() {
+        let clock = Clock::new("Europe/Amsterdam").unwrap();
+        let at = |s: &str| clock.parse(s, 0).unwrap();
+        let birth = at("2025-08-31 16:40");
+        for (t, age) in [
+            ("2025-08-31 20:00", "0 days"),
+            // By the calendar, not per 24 hours.
+            ("2025-09-01 08:00", "1 day"),
+            ("2025-09-07 08:00", "1 week"),
+            ("2025-09-08 08:00", "1 week and 1 day"),
+            // Over the end of summer time.
+            ("2025-10-29 08:00", "8 weeks and 3 days"),
+            // Born on the 31st: a shorter month is full on the next 1st.
+            ("2026-02-28 23:59", "25 weeks and 6 days"),
+            ("2026-03-01 00:00", "6 months and 1 day"),
+            ("2026-05-02 08:00", "8 months and 2 days"),
+            ("2027-08-31 08:00", "2 years"),
+            ("2027-12-01 08:00", "2 years and 3 months"),
+        ] {
+            assert_eq!(fmt_age(&clock, birth, at(t)), age, "{t}");
+        }
+    }
 
     fn clock() -> Clock {
         Clock::new("Europe/Amsterdam").unwrap()
