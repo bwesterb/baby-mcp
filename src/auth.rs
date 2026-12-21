@@ -286,8 +286,15 @@ pub fn urlenc(s: &str) -> String {
 
 fn safe_next(next: Option<&String>) -> String {
     match next {
-        // Browsers read a backslash as "/" in a URL, so "/\host" would leave the site.
-        Some(n) if n.starts_with('/') && !n.starts_with("//") && !n.contains('\\') => n.clone(),
+        // Browsers read a backslash as "/" in a URL, and drop tabs and
+        // newlines: "/\host" and "/<tab>/host" would leave the site.
+        Some(n)
+            if n.starts_with('/')
+                && !n.starts_with("//")
+                && !n.contains(|c: char| c == '\\' || c.is_control()) =>
+        {
+            n.clone()
+        }
         _ => "/".into(),
     }
 }
@@ -1293,6 +1300,26 @@ mod tests {
     fn url_decoding() {
         assert_eq!(urldec("bmc_a%2Bb+c%3A%zz%4"), "bmc_a+b c:%zz%4");
         assert_eq!(urldec(&urlenc("a b/ü")), "a b/ü");
+    }
+
+    #[test]
+    fn next_stays_on_site() {
+        let to = |s: &str| safe_next(Some(&s.to_string()));
+        assert_eq!(to("/?day=2025-11-07"), "/?day=2025-11-07");
+        let site = Url::parse("https://baby.example.com/login").unwrap();
+        for bad in [
+            "https://evil.example",
+            "//evil.example",
+            "/\\evil.example",
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "\t//evil.example",
+        ] {
+            // As a browser resolves it (the WHATWG URL rules).
+            let host = site.join(bad).unwrap().host_str().unwrap().to_string();
+            assert_eq!(host, "evil.example", "{bad:?} does leave the site");
+            assert_eq!(to(bad), "/", "{bad:?}");
+        }
     }
 
     #[test]
