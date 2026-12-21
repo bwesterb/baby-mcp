@@ -325,20 +325,6 @@ birth_weight_g = 3500
 
 The baby's details exist only in this file, never in the code.
 
-## Import from the kraamweek
-
-`baby-mcp import-healthsoft FILE --as USER`, run once: reads the JSON of the
-portal's `GET /client/dossiers/{id}/medical` from a file (fetched with
-healthsoft-mcp's login) and creates one entry per measure, with the portal's
-notes as text. (Reading a file keeps an HTTP client out of baby-mcp.) Mapping: `feeding` ml with
-`feedingType` BREAST → `bottle_breastmilk_ml`, FORMULA → `bottle_formula_ml`,
-MIXED → the split from the notes where stated (one stated kind plus "the
-rest" is the other kind); when the notes give no amounts the total stays in
-the text only ("split not recorded"); notes whose amounts don't add up get
-`needs_attention_by = 2`;
-`breastType` → `latch`; minutes, urine, feces, colour, vomited, temperature,
-weight map directly.
-
 ## Operations
 
 - **Deploy**: build on the Mac (cross-compile for x86_64 Linux), copy the

@@ -11,7 +11,6 @@ mod entries;
 mod feeding;
 mod growth;
 mod html;
-mod import;
 mod mcp;
 mod notifications;
 mod notify;

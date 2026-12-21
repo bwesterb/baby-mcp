@@ -138,7 +138,6 @@ Admin commands, run on the server as the service user:
     baby-mcp status                         # what `status` returns, as JSON
     baby-mcp push-test NAME                 # a test notification to a user's devices
     baby-mcp export                         # everything, with all versions, as JSON
-    baby-mcp import-healthsoft FILE --as NAME   # import a Healthsoft kraamzorg export
 
 [`DESIGN.md`](DESIGN.md) describes the data model and the choices behind it.
 

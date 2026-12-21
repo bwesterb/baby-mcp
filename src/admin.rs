@@ -67,15 +67,6 @@ pub enum Cmd {
     PushTest { name: String },
     /// Write everything (entries with all versions, users, suggestions) as JSON to stdout.
     Export,
-    /// Import the kraamweek from a Healthsoft portal medical JSON file.
-    ImportHealthsoft {
-        file: std::path::PathBuf,
-        /// The user the entries are attributed to.
-        #[arg(long = "as")]
-        user: String,
-        #[arg(long)]
-        force: bool,
-    },
 }
 
 /// Refuse to run as root: SQLite would create files the service cannot open.
@@ -297,20 +288,6 @@ pub fn run(cfg: &Config, cmd: Cmd) -> Result<(), String> {
                     Ok(json!({"exported_at": now(), "users": names, "entries": entries, "suggestions": sugg}))
                 })?;
             println!("{}", serde_json::to_string_pretty(&out).unwrap());
-        }
-        Cmd::ImportHealthsoft { file, user, force } => {
-            let raw =
-                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let medical: Value =
-                serde_json::from_str(&raw).map_err(|e| format!("{}: {e}", file.display()))?;
-            let n = db.run(|c| {
-                let (uid, _) = en::user_by_name(c, &user)?.ok_or(format!("no user {user:?}"))?;
-                let tx = c.unchecked_transaction().map_err(en::err)?;
-                let n = crate::import::import(&tx, &clock, uid, &medical, force)?;
-                tx.commit().map_err(en::err)?;
-                Ok::<_, String>(n)
-            })?;
-            println!("Imported {n} entries.");
         }
     }
     Ok(())
