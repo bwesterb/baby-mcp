@@ -265,7 +265,8 @@ Passkey session required. English labels. *(v1)*
   reconnects. It also reloads when coming back after more than a minute,
   and every minute for the times that move with the clock. A *viewer* sees
   only the charts.
-- **Charts** (`/charts`): weight change since birth and the WHO growth chart
+- **Charts** (`/charts`; days and times in the configured time zone, wherever
+  the phone is): weight change since birth and the WHO growth chart
   (see Growth), ml per day by kind (pumped breast milk, formula), minutes at the breast per day (left and right), a per-kg chart (see
   Feeding guidance), feeds and
   diapers per day (each diaper once: wet, wet + dirty striped, dirty), with

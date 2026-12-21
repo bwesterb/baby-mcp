@@ -144,6 +144,8 @@ pub fn chart_data(
     };
     let mut out = json!({
         "now": t,
+        // The days are in this zone, whatever the phone's.
+        "tz": clock.tz.iana_name(),
         "today": today,
         "viewer": viewer,
         "from": clock.day(from),
@@ -307,6 +309,7 @@ mod tests {
             (v["from"].as_str(), v["to"].as_str(), v["bucket"].as_str()),
             (Some("2025-11-16"), Some("2025-11-29"), Some("day"))
         );
+        assert_eq!(v["tz"], "Europe/Amsterdam");
         let p = v["periods"].as_array().unwrap();
         assert_eq!(p.len(), 14);
         assert_eq!(

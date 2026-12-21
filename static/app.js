@@ -565,14 +565,33 @@ if ($('charts')) (() => {
   const f = (v) => v.toFixed(1);
   const num = (v) => Number.isInteger(v) ? String(v) : v.toFixed(1);
   const pad2 = (n) => String(n).padStart(2, '0');
-  const local = (d) => { const [y, m, dd] = d.split('-').map(Number); return new Date(y, m - 1, dd); };
-  const iso = (t) => `${t.getFullYear()}-${pad2(t.getMonth() + 1)}-${pad2(t.getDate())}`;
-  const dateOf = (ts) => iso(new Date(ts * 1000));
-  const start = (d) => local(d).getTime() / 1000;
-  const next = (d) => { const t = local(d); t.setDate(t.getDate() + 1); return t.getTime() / 1000; };
-  const toDay = (d, n) => { const t = local(d); t.setDate(t.getDate() + n); return iso(t); };
-  const longDay = (d) => { const t = local(d); return `${DOW[t.getDay()]} ${t.getDate()} ${MON[t.getMonth()]}`; };
-  const hm = (ts) => { const t = new Date(ts * 1000); return `${pad2(t.getHours())}:${pad2(t.getMinutes())}`; };
+  // Dates are 'YYYY-MM-DD' strings; calendar sums on them use UTC. Moments
+  // are Unix seconds, shown in the log's time zone (data.tz), not the phone's.
+  const cal = (d) => new Date(d + 'T00:00:00Z');
+  const iso = (t) => t.toISOString().slice(0, 10);
+  const toDay = (d, n) => { const t = cal(d); t.setUTCDate(t.getUTCDate() + n); return iso(t); };
+  const longDay = (d) => { const t = cal(d); return `${DOW[t.getUTCDay()]} ${t.getUTCDate()} ${MON[t.getUTCMonth()]}`; };
+  let zone = null;
+  function wall(ts) { // a moment's date and time there
+    zone ||= new Intl.DateTimeFormat('en-GB', {timeZone: data.tz || undefined, hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'});
+    const p = {};
+    for (const {type, value} of zone.formatToParts(ts * 1000)) p[type] = value;
+    return {date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}`};
+  }
+  const dateOf = (ts) => wall(ts).date;
+  const hm = (ts) => wall(ts).time;
+  const starts = new Map();
+  function start(d) { // midnight there, as a moment
+    if (!starts.has(d)) {
+      const utc = cal(d).getTime() / 1000;
+      const ahead = (ts) => { const w = wall(ts); return Date.parse(`${w.date}T${w.time}Z`) / 1000 - ts; };
+      // Again at the result: the clock may change between the two.
+      starts.set(d, utc - ahead(utc - ahead(utc)));
+    }
+    return starts.get(d);
+  }
+  const next = (d) => start(toDay(d, 1));
   const hours = (min) => `${Math.floor(min / 60)}h${pad2(Math.round(min % 60))}`;
   const signed = (v, d = 0) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(d);
   const inSel = (d, s) => s && d >= s.a && d <= s.b;
@@ -598,18 +617,18 @@ if ($('charts')) (() => {
       const step = z <= 10 ? 1 : z <= 20 ? 2 : 7;
       let i = 0;
       for (let d = dateOf(t0 + 3600); start(d) < t1; d = toDay(d, 1), i++) {
-        const t = local(d);
-        if (step === 7 ? t.getDay() === 1 : i % step === 0) out.push([(start(d) + next(d)) / 2, `${t.getDate()}/${t.getMonth() + 1}`]);
+        const t = cal(d);
+        if (step === 7 ? t.getUTCDay() === 1 : i % step === 0) out.push([(start(d) + next(d)) / 2, `${t.getUTCDate()}/${t.getUTCMonth() + 1}`]);
       }
     } else {
       const every = z > 400 ? 3 : z > 200 ? 2 : 1;
-      const t = local(dateOf(t0 + 3600));
-      t.setDate(1);
+      const t = cal(dateOf(t0 + 3600));
+      t.setUTCDate(1);
       for (;;) {
-        t.setMonth(t.getMonth() + 1);
-        const ts = t.getTime() / 1000;
+        t.setUTCMonth(t.getUTCMonth() + 1);
+        const ts = start(iso(t));
         if (ts >= t1) break;
-        if (t.getMonth() % every === 0) out.push([ts, t.getMonth() === 0 ? `Jan '${String(t.getFullYear()).slice(2)}` : MON[t.getMonth()]]);
+        if (t.getUTCMonth() % every === 0) out.push([ts, t.getUTCMonth() === 0 ? `Jan '${String(t.getUTCFullYear()).slice(2)}` : MON[t.getUTCMonth()]]);
       }
     }
     return out;
@@ -633,8 +652,8 @@ if ($('charts')) (() => {
   function periodName(p, bucket) {
     if (bucket === 'day') return longDay(p.date);
     if (bucket === 'week') return `Week of ${longDay(p.date)}`;
-    const t = local(p.date);
-    return `${MONTH[t.getMonth()]} ${t.getFullYear()}`;
+    const t = cal(p.date);
+    return `${MONTH[t.getUTCMonth()]} ${t.getUTCFullYear()}`;
   }
   function periodNote(p, bucket) {
     if (bucket === 'day') return p.partial ? ' so far' : '';
