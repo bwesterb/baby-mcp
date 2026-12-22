@@ -4,6 +4,9 @@ use super::*;
 use crate::status::{Bath, SleepFacing, Vitamins};
 use crate::time::fmt_dur;
 
+/// The feed tile's title: it comes first, and larger.
+const FEED: &str = "🍼 Feed";
+
 /// One "what's next" tile: the expected time (or that it is overdue), and
 /// small, when it last happened.
 pub(super) struct Next {
@@ -19,13 +22,13 @@ struct Tile<'a> {
     /// When it's next, for the order of the tiles.
     at: Option<i64>,
     when: &'a str,
-    /// Under `when` (left out when empty); orange with `late`.
+    /// Under `when` (left out when empty); red with `late`.
     sub: &'a str,
     late: bool,
     /// More lines, already HTML.
     extra: &'a str,
     last: &'a str,
-    /// The whole tile orange.
+    /// The whole tile red.
     warn: bool,
 }
 
@@ -41,7 +44,8 @@ impl Tile<'_> {
             )
         };
         let html = format!(
-            r#"<div class="next{}"><div class="t">{}</div><div class="v">{}</div>{sub}{}<div class="last">{}</div></div>"#,
+            r#"<div class="next{}{}"><div class="t">{}</div><div class="v">{}</div>{sub}{}<div class="last">{}</div></div>"#,
+            if self.title == FEED { " feed" } else { "" },
             if self.warn { " overdue" } else { "" },
             esc(self.title),
             esc(self.when),
@@ -73,7 +77,7 @@ pub(super) fn all(clock: &Clock, s: &Status) -> Vec<Next> {
 
 /// A tile with the time of the next one (`next`), when the last one was
 /// (with a detail), and an extra line (already HTML) under the estimate;
-/// orange when overdue or with `warn`.
+/// red when overdue or with `warn`.
 fn next_tile_extra(
     clock: &Clock,
     title: &'static str,
@@ -124,7 +128,10 @@ fn next_tile_extra(
 /// "🍼 about 80 ml" (the suggested amount for the next feed) for the feed tile.
 fn amount_line(clock: &Clock, g: &crate::feeding::Guidance) -> String {
     let hm = |t: i64| clock.fmt_time(t);
-    let mut s = format!(r#"<div class="side">🍼 about {:.0} ml</div>"#, g.amount_ml);
+    let mut s = format!(
+        r#"<div class="side amt">🍼 about {:.0} ml</div>"#,
+        g.amount_ml
+    );
     if let Some(b) = &g.breast_side {
         s += &format!(
             r#"<div class="side">🤱 start {} <span class="mut">({})</span></div>"#,
@@ -228,11 +235,11 @@ fn feed_tile(clock: &Clock, s: &Status) -> Next {
             .unwrap_or_default(),
         s.sleep.as_ref().map(sleep_line).unwrap_or_default()
     );
-    // An NVK warning makes the tile orange, even when not overdue.
+    // An NVK warning makes the tile red, even when not overdue.
     let warn = s.guidance.as_ref().is_some_and(|g| !g.warnings.is_empty());
     next_tile_extra(
         clock,
-        "🍼 Feed",
+        FEED,
         s.last_feed.as_ref().map(|e| (e.at, feed_what.as_str())),
         feed_next,
         &extra,
@@ -295,7 +302,7 @@ fn diaper_tile(s: &Status) -> Next {
     .next()
 }
 
-/// The vitamins tile: what is still to give today (orange from 18:00), or
+/// The vitamins tile: what is still to give today (red from 18:00), or
 /// "tomorrow" when all were given; "starts …" before day 8. None when no
 /// vitamin applies any more.
 fn vitamins_tile(clock: &Clock, v: &Vitamins, now: i64) -> Option<Next> {
@@ -444,17 +451,18 @@ fn bath_tile(clock: &Clock, b: &Bath, now: i64) -> Next {
     .next()
 }
 
-/// What's next, soonest (or most overdue) first; kinds without an estimate
-/// last; under `head`.
+/// What's next: the feed first, then soonest (or most overdue) first; kinds
+/// without an estimate last; under `head`.
 pub(super) fn whats_next(head: &str, mut tiles: Vec<Next>) -> String {
     tiles.sort_by(|a, b| match (&a.at, &b.at) {
+        _ if (a.title == FEED) != (b.title == FEED) => (b.title == FEED).cmp(&(a.title == FEED)),
         (Some(x), Some(y)) => x.cmp(y),
         (Some(_), None) => std::cmp::Ordering::Less,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         _ => a.title.cmp(b.title),
     });
     let inner: String = tiles.iter().map(|t| t.html.as_str()).collect();
-    format!(r#"<div class="card">{head}<div class="nexts">{inner}</div></div>"#)
+    format!(r#"<div class="whats-next">{head}<div class="nexts">{inner}</div></div>"#)
 }
 
 #[cfg(test)]
@@ -662,7 +670,7 @@ mod tests {
             "{}",
             diaper_tile(&both).html
         );
-        // The warning makes the tile orange.
+        // The warning makes the tile red.
         let mut s2 = s.clone();
         s2.wet_warning = Some(WetWarning {
             wet: 4,
@@ -692,7 +700,7 @@ mod tests {
             vec![
                 next_tile_extra(
                     &clock,
-                    "🍼 Feed",
+                    FEED,
                     Some((at("2025-11-07 13:00"), "")),
                     Some(at("2025-11-07 16:00")),
                     "",
@@ -716,7 +724,10 @@ mod tests {
             html.find("Feed").unwrap(),
             html.find("Dirty").unwrap(),
         );
-        assert!(w < f && f < d, "overdue first, no estimate last");
+        assert!(
+            f < w && w < d,
+            "the feed first, then overdue, no estimate last"
+        );
         assert!(
             html.contains("⏰ 30m overdue")
                 && html.contains("next overdue")

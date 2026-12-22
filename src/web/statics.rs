@@ -16,8 +16,8 @@ async fn manifest(State(app): State<Arc<App>>) -> Response {
         "start_url": "/",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#f6f5f2",
-        "theme_color": "#2f6f5e",
+        "background_color": "#fbf5ea",
+        "theme_color": "#fbf5ea",
         "icons": [
             {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
             {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},

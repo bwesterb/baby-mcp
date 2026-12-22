@@ -208,7 +208,7 @@ Registry v1:
 | `weight_g` | number | grams | 1000–15000 |
 | `sleep_facing` | choice | `left` or `right`: the way the face is turned when put down to sleep; alternated after every feed (`status` and the feed tile show the next side, assuming it was alternated after each feed logged since the last logged side) | |
 | `bath` | choice | `with_soap`, `without_soap` (in the bath) or `sponge` (washcloth only); log shows 🛁🧼, 🛁, 🧽. Goal: two baths a week, alternating: a bath is due 3½ days after the last one (sponge washes don't count), of the other kind than the last; the status page has a 🛁 tile with the day and whether to use soap | |
-| `vitamin_k`, `vitamin_d` | bool | drops given. RIVM: K daily from day 8 until 12 weeks, D daily from day 8 until 4 years; a 💊 tile says what is still to give today (orange from 18:00), and the "Vitamins" notification fires at 18:00 if something wasn't given | |
+| `vitamin_k`, `vitamin_d` | bool | drops given. RIVM: K daily from day 8 until 12 weeks, D daily from day 8 until 4 years; a 💊 tile says what is still to give today (red from 18:00), and the "Vitamins" notification fires at 18:00 if something wasn't given | |
 
 The log is about the baby: pumped milk counts when she is given it
 (`bottle_breastmilk_ml`), not when it is pumped. A breastfeeding at the breast

@@ -554,7 +554,7 @@ if ($('viewas')) {
 let liveRefresh = null; // set by a page that refetches instead of reloading
 if ($('charts')) (() => {
   const root = $('charts');
-  const STRIPES = '<defs><pattern id="wet-dirty" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#4a7fb5"/><rect width="3" height="6" fill="#a5531d"/></pattern></defs>';
+  const STRIPES = '<defs><pattern id="wet-dirty" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--wet)"/><rect width="3" height="6" fill="var(--dirty)"/></pattern></defs>';
   const TEMP = [36.5, 37.5]; // the usual range for a newborn, °C
   const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -744,12 +744,12 @@ if ($('charts')) (() => {
       },
       draw({x, fit, W}) {
         const y = fit.y;
-        let s = `<rect x="0" y="${f(y(TEMP[1]))}" width="${f(W)}" height="${f(y(TEMP[0]) - y(TEMP[1]))}" fill="#2f6f5e" fill-opacity=".12"/>`;
-        s += `<polyline points="${ts.map(([t, v]) => `${f(x(t))},${f(y(v))}`).join(' ')}" fill="none" stroke="#6b6b70" stroke-opacity=".5" stroke-width="1.5"/>`;
+        let s = `<rect x="0" y="${f(y(TEMP[1]))}" width="${f(W)}" height="${f(y(TEMP[0]) - y(TEMP[1]))}" fill="var(--milk)" fill-opacity=".12"/>`;
+        s += `<polyline points="${ts.map(([t, v]) => `${f(x(t))},${f(y(v))}`).join(' ')}" fill="none" stroke="var(--mut)" stroke-opacity=".5" stroke-width="1.5"/>`;
         let over = '';
         for (const [t, v] of ts) {
           const out = v < TEMP[0] || v > TEMP[1];
-          over += `<circle cx="${f(x(t))}" cy="${f(y(v))}" r="3.5" fill="${out ? '#c0503e' : '#2f6f5e'}"><title>${dateOf(t)} ${hm(t)} ${v.toFixed(1)} °C</title></circle>`;
+          over += `<circle cx="${f(x(t))}" cy="${f(y(v))}" r="3.5" fill="${out ? 'var(--red)' : 'var(--milk)'}"><title>${dateOf(t)} ${hm(t)} ${v.toFixed(1)} °C</title></circle>`;
         }
         return {under: s, over};
       },
@@ -784,7 +784,7 @@ if ($('charts')) (() => {
   }
   const picked = (w, sel) => sel.at ? w.at === sel.at : inSel(dateOf(w.at), sel);
   // A weighing's dot: picked on its own (its day elsewhere).
-  const dot = (cx, cy, w, title) => `<circle class="hit${w.birth ? '' : ' w'}" data-a="${dateOf(w.at)}" data-b="${dateOf(w.at)}" data-at="${w.at}" cx="${f(cx)}" cy="${f(cy)}" r="4" fill="#c0503e"><title>${esc(title)}</title></circle>`;
+  const dot = (cx, cy, w, title) => `<circle class="hit${w.birth ? '' : ' w'}" data-a="${dateOf(w.at)}" data-b="${dateOf(w.at)}" data-at="${w.at}" cx="${f(cx)}" cy="${f(cy)}" r="4" fill="var(--red)"><title>${esc(title)}</title></circle>`;
   // The values of a line in view (and the points either side of it).
   function nearView(pts, v0, v1) {
     const i = pts.findIndex((p) => p[0] >= v0), j = pts.findLastIndex((p) => p[0] < v1);
@@ -818,11 +818,11 @@ if ($('charts')) (() => {
         const y = fit.y, line = (c) => c.map(([t, g]) => `${f(x(t))},${f(y(g))}`).join(' ');
         let s = '';
         if (p50.length) {
-          s += `<polygon points="${line([...p3, ...p97.slice().reverse()])}" fill="#2f6f5e" fill-opacity=".10"/><polygon points="${line([...p15, ...p85.slice().reverse()])}" fill="#2f6f5e" fill-opacity=".14"/>`;
-          s += `<polyline points="${line(p50)}" fill="none" stroke="#2f6f5e" stroke-opacity=".6" stroke-dasharray="4 4"/>`;
+          s += `<polygon points="${line([...p3, ...p97.slice().reverse()])}" fill="var(--milk)" fill-opacity=".10"/><polygon points="${line([...p15, ...p85.slice().reverse()])}" fill="var(--milk)" fill-opacity=".14"/>`;
+          s += `<polyline points="${line(p50)}" fill="none" stroke="var(--milk)" stroke-opacity=".6" stroke-dasharray="4 4"/>`;
         }
         if (data.now - pts[pts.length - 1][0] >= 86400) s += todayMarker(x(data.now), bottom);
-        s += `<polyline points="${line(pts)}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
+        s += `<polyline points="${line(pts)}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
         return {under: s, over: ws.map((w, i) => dot(x(w.at), y(w.g), w, weighingText(ws, i))).join('')};
       },
       legend: p50.length ? 'Red: weighings. Bands: WHO weight-for-age P3–P97 and P15–P85; dashed: median. A reference, not a diagnosis.'
@@ -856,12 +856,12 @@ if ($('charts')) (() => {
         const y = fit.y, line = (p) => p.map(([t, v]) => `${f(x(t))},${f(y(v))}`).join(' ');
         let s = '';
         if (n >= 7) {
-          s += `<polygon points="${line([...col(0), ...col(n - 1).reverse()])}" fill="#4a7fb5" fill-opacity=".10"/><polygon points="${line([...col(2), ...col(n - 3).reverse()])}" fill="#4a7fb5" fill-opacity=".14"/>`;
+          s += `<polygon points="${line([...col(0), ...col(n - 1).reverse()])}" fill="var(--wet)" fill-opacity=".10"/><polygon points="${line([...col(2), ...col(n - 3).reverse()])}" fill="var(--wet)" fill-opacity=".14"/>`;
         }
         const mid = c.percentiles.includes(50) ? c.percentiles.indexOf(50) : Math.floor(n / 2);
-        s += `<polyline points="${line(col(mid))}" fill="none" stroke="#4a7fb5" stroke-opacity=".7" stroke-dasharray="4 4"/>`;
+        s += `<polyline points="${line(col(mid))}" fill="none" stroke="var(--wet)" stroke-opacity=".7" stroke-dasharray="4 4"/>`;
         if (data.now < end && (!pts.length || data.now - pts[pts.length - 1][0] >= 86400)) s += todayMarker(x(data.now), bottom);
-        s += `<polyline points="${line(pts)}" fill="none" stroke="#c0503e" stroke-width="2"/>`;
+        s += `<polyline points="${line(pts)}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
         const over = ws.map((w, i) => (!w.birth && pts[i]) ? dot(x(w.at), y(w.change), w, `day ${f((w.at - b) / 86400)}: ${signed(w.change, 1)}%${w.change_p ? ' · ' + w.change_p : ''}`) : '').join('');
         return {under: s, over};
       },
@@ -899,14 +899,14 @@ if ($('charts')) (() => {
         const first = days.find((d) => d.day_of_life >= pk.fit_from_day);
         const fx = first ? x(start(first.date)) : x(next(days[days.length - 1].date));
         if (fx > 0) s += `<rect x="0" y="0" width="${f(fx)}" height="${topH}" fill="currentColor" fill-opacity=".04"/><text x="${f(fx - 4)}" y="${topH - 4}" text-anchor="end" opacity=".55">first week</text>`;
-        if (fit0.baseline != null) s += `<line x1="0" x2="${f(W)}" y1="${f(yi(fit0.baseline))}" y2="${f(yi(fit0.baseline))}" stroke="#2f6f5e" stroke-opacity=".7" stroke-dasharray="5 4"/>`;
-        s += `<polyline points="${days.filter((d) => d.intake != null).map((d) => `${f(x(mid(d)))},${f(yi(d.intake))}`).join(' ')}" fill="none" stroke="#2f6f5e" stroke-width="2"/>`;
+        if (fit0.baseline != null) s += `<line x1="0" x2="${f(W)}" y1="${f(yi(fit0.baseline))}" y2="${f(yi(fit0.baseline))}" stroke="var(--milk)" stroke-opacity=".7" stroke-dasharray="5 4"/>`;
+        s += `<polyline points="${days.filter((d) => d.intake != null).map((d) => `${f(x(mid(d)))},${f(yi(d.intake))}`).join(' ')}" fill="none" stroke="var(--milk)" stroke-width="2"/>`;
         const bw = x(86400) - x(0);
         for (const d of days) {
-          if (d.intake != null) s += `<circle cx="${f(x(mid(d)))}" cy="${f(yi(d.intake))}" r="3.5"${d.breast ? ' class="hollow"' : ' fill="#2f6f5e"'} stroke="#2f6f5e" stroke-width="1.5"/>`;
+          if (d.intake != null) s += `<circle cx="${f(x(mid(d)))}" cy="${f(yi(d.intake))}" r="3.5"${d.breast ? ' class="hollow"' : ' fill="var(--milk)"'} stroke="var(--milk)" stroke-width="1.5"/>`;
           if (d.growth != null) {
             const a = yg(Math.max(d.growth, 0)), z = yg(Math.min(d.growth, 0));
-            s += `<rect x="${f(x(mid(d)) - bw * 0.3)}" y="${f(a)}" width="${f(bw * 0.6)}" height="${f(Math.max(z - a, 0.5))}" fill="${d.growth >= 0 ? '#2f6f5e' : '#c0503e'}" fill-opacity=".8"/>`;
+            s += `<rect x="${f(x(mid(d)) - bw * 0.3)}" y="${f(a)}" width="${f(bw * 0.6)}" height="${f(Math.max(z - a, 0.5))}" fill="${d.growth >= 0 ? 'var(--milk)' : 'var(--red)'}" fill-opacity=".8"/>`;
           }
         }
         return {under: s, over: ''};
@@ -934,29 +934,29 @@ if ($('charts')) (() => {
       changeChart(), growthChart(), perKgChart(), tempChart(),
       bars({
         key: 'bottle', title: 'Bottle per day', unit: 'ml', band: true, projection: pr.total_ml,
-        series: [{name: 'breast milk', color: '#2f6f5e', v: (p) => p.breastmilk_ml}, {name: 'formula', color: '#c08a3e', v: (p) => p.formula_ml}],
+        series: [{name: 'breast milk', color: 'var(--milk)', v: (p) => p.breastmilk_ml}, {name: 'formula', color: 'var(--formula)', v: (p) => p.formula_ml}],
         note: ' · band: the daily target, 150–180 ml/kg (at most 960 ml), until 6 months; in the first days the build-up, 10–20 ml per feed on day 1, 20–30 on day 2 and so on, for the planned number of feeds',
         info: (p, proj) => `${num(p.total_ml)} ml (${num(p.breastmilk_ml)} breast milk, ${num(p.formula_ml)} formula)` +
           (p.target_ml ? `, target ${p.target_ml[0]}–${p.target_ml[1]}` : '') + (proj ? `, ~${Math.round(proj)} by midnight` : ''),
       }),
       bars({
         key: 'breast', title: 'Breast per day', unit: 'min', projection: pr.breast_min,
-        series: [{name: 'left', color: '#7b5ea7', v: (p) => p.breast_left_min}, {name: 'right', color: '#d97a9c', v: (p) => p.breast_right_min}],
+        series: [{name: 'left', color: 'var(--left)', v: (p) => p.breast_left_min}, {name: 'right', color: 'var(--right)', v: (p) => p.breast_right_min}],
         info: (p) => `${num(p.breast_min)} min (left ${num(p.breast_left_min)}, right ${num(p.breast_right_min)})`,
       }),
       bars({
         key: 'diapers', title: 'Diapers per day', projection: pr.diapers,
-        series: [{name: 'wet', color: '#4a7fb5', v: (p) => p.wet_only}, {name: 'wet + dirty', color: 'url(#wet-dirty)', v: (p) => p.wet_and_dirty}, {name: 'dirty', color: '#a5531d', v: (p) => p.dirty_only}],
+        series: [{name: 'wet', color: 'var(--wet)', v: (p) => p.wet_only}, {name: 'wet + dirty', color: 'url(#wet-dirty)', v: (p) => p.wet_and_dirty}, {name: 'dirty', color: 'var(--dirty)', v: (p) => p.dirty_only}],
         info: (p) => `${num(p.diapers)} diapers: ${num(p.wet_only)} wet, ${num(p.wet_and_dirty)} wet + dirty, ${num(p.dirty_only)} dirty`,
       }),
       bars({
         key: 'feeds', title: 'Feeds per day', projection: pr.feeds,
-        series: [{name: 'feeds', color: '#6b6b70', v: (p) => p.feeds}],
+        series: [{name: 'feeds', color: 'var(--mut)', v: (p) => p.feeds}],
         info: (p) => `${num(p.feeds)} feeds` + (p.vomit ? `, ${num(p.vomit)} spit-up${p.vomit === 1 ? '' : 's'}` : ''),
       }),
       data.periods.some((p) => p.longest_night_gap_min != null) ? bars({
         key: 'night', title: 'Longest night stretch', unit: 'h',
-        series: [{name: 'between feeds', color: '#5b6fa8', v: (p) => (p.longest_night_gap_min || 0) / 60}],
+        series: [{name: 'between feeds', color: 'var(--milk)', v: (p) => (p.longest_night_gap_min || 0) / 60}],
         note: ' (overlapping 00:00–05:00, from the end of one feed to the start of the next; the bar of a day is the night before it)',
         info: (p) => p.longest_night_gap_min != null ? `longest stretch ${hours(p.longest_night_gap_min)}` : 'no night stretch',
       }) : null,

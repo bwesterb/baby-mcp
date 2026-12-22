@@ -174,7 +174,7 @@ pub(super) fn timeline(
 /// One day of the timeline, as an svg at its place in the track: emojis on
 /// three lanes (feeds, diapers, the rest) over a day/night band with the
 /// hours. Today's (`s` given) runs on into the hours ahead with what's
-/// expected: faded, or overdue just after "now" with an orange ring. The
+/// expected: faded, or overdue just after "now" with an red ring. The
 /// expected feed is when to start (diaper first). At the widest zoom, a
 /// summary of the day instead.
 fn tl_day(

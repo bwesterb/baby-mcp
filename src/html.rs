@@ -11,7 +11,7 @@ pub static APP_NAME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 fn app_head() -> String {
     let name = esc(APP_NAME.get().map(String::as_str).unwrap_or("baby-mcp"));
     format!(
-        r##"<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/icon-32.png" sizes="32x32"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="theme-color" content="#2f6f5e"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="{name}">"##
+        r##"<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg" type="image/svg+xml"><link rel="icon" href="/icon-32.png" sizes="32x32"><link rel="apple-touch-icon" href="/icon-180.png"><meta name="theme-color" content="#fbf5ea" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#17161d" media="(prefers-color-scheme: dark)"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="{name}">"##
     )
 }
 
@@ -79,10 +79,31 @@ pub fn render(p: Page) -> Response {
             r#"<nav><a href="/charts" class="home" aria-label="Charts"><img src="/elephant.png" width="22" height="22" alt=""><span class="lbl">Charts</span></a><span class="me">{}</span><form method="post" action="/logout"><button>Log out</button></form></nav>"#,
             esc(me)
         ),
-        Some(me) => format!(
-            r#"<nav><a href="/" class="home" aria-label="Status"><img src="/elephant.png" width="22" height="22" alt=""><span class="lbl">Status</span></a><a href="/charts" aria-label="Charts">📈<span class="lbl"> Charts</span></a><a href="/add" aria-label="Add">✏️<span class="lbl"> Add</span></a><a href="/notifications" title="Notifications">🔔</a><span class="me">{}</span><form method="post" action="/logout"><button>Log out</button></form></nav>"#,
-            esc(me)
-        ),
+        Some(me) => {
+            // The page's title says which tab it is on.
+            let here = p.title.split(" · ").next().unwrap_or_default();
+            let tab = |href: &str, page: &str, icon: &str, label: &str| {
+                let current = if here == page {
+                    r#" aria-current="page""#
+                } else {
+                    ""
+                };
+                format!(r#"<a href="{href}"{current}>{icon}<span>{label}</span></a>"#)
+            };
+            format!(
+                r#"<nav class="tabs">{}{}{}{}</nav><div class="who"><span>{}</span><form method="post" action="/logout"><button>Log out</button></form></div>"#,
+                tab(
+                    "/",
+                    "Status",
+                    r#"<img src="/elephant.png" width="24" height="24" alt="">"#,
+                    "Status"
+                ),
+                tab("/charts", "Charts", "<i>📈</i>", "Charts"),
+                tab("/add", "Add", "<i>✏️</i>", "Add"),
+                tab("/notifications", "Notifications", "<i>🔔</i>", "Alerts"),
+                esc(me)
+            )
+        }
         None => r#"<div class="brand logo"><img src="/icon-192.png" width="72" height="72" alt=""></div>"#.to_string(),
     };
     let live = p
@@ -90,7 +111,7 @@ pub fn render(p: Page) -> Response {
         .map(|(s, v)| format!(r#" data-live="{s}" data-version="{v}""#))
         .unwrap_or_default();
     let html = format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{head}<title>{title}</title><link rel="stylesheet" href="/app.css?v={v}"><script src="/app.js?v={v}" defer></script></head><body{live}><main>{nav}{body}{footer}</main></body></html>"#,
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">{head}<title>{title}</title><link rel="stylesheet" href="/app.css?v={v}"><script src="/app.js?v={v}" defer></script></head><body{live}><main>{nav}{body}{footer}</main></body></html>"#,
         title = esc(p.title),
         footer = footer(&p.footer_extra),
         head = app_head(),

@@ -363,7 +363,7 @@ pub async fn status(
 
     let baby = app.baby();
     let mut body = format!(
-        r#"<div class="card top"><h1>{}</h1><span class="mut">{}{}</span></div>"#,
+        r#"<header class="top"><img src="/icon-192.png" width="48" height="48" alt=""><div><h1>{}</h1><span class="mut">{}{}</span></div></header>"#,
         esc(&app.cfg.baby.name),
         baby.birth
             .map(|b| format!("{} old · ", fmt_age(clock, b, t)))
