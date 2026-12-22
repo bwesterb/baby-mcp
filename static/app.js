@@ -601,6 +601,7 @@ if ($('charts')) (() => {
     const raw = Math.max(max / n, 1e-9), mag = 10 ** Math.floor(Math.log10(raw));
     return Math.max(min, [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw));
   }
+  const textW = (s) => s.length * 5.8; // about, for the 11px labels
   const swatch = (c) => `<svg class="swatch" width="11" height="11">${STRIPES}<rect width="11" height="11" fill="${c}"/></svg>`;
   const todayMarker = (x, h) => `<line x1="${f(x)}" x2="${f(x)}" y1="8" y2="${h}" class="chart-today"/><text x="${f(x - 4)}" y="18" text-anchor="end" class="chart-today-l">today</text>`;
 
@@ -682,7 +683,7 @@ if ($('charts')) (() => {
         for (let v = 0; v <= max + 1e-9; v += step) grid.push([y(v), num(v), v === 0]);
         return {y, grid, key: `${max}`};
       },
-      draw({x, fit, z}) {
+      draw({x, fit, z, W}) {
         const ps = periods(z), y = fit.y;
         let s = '', hits = '';
         const ends = (p) => [x(start(p.date)), x(next(p.until || p.date))];
@@ -711,15 +712,17 @@ if ($('charts')) (() => {
           const pr = proj(p);
           if (pr && pr > total(p)) {
             const py = y(pr);
-            s += `<rect x="${f(bx)}" y="${f(py)}" width="${f(w)}" height="${f(t - py)}" fill="none" stroke="currentColor" stroke-opacity=".55" stroke-dasharray="3 3"/><text x="${f(bx + w / 2)}" y="${f(Math.max(py - 3, 9))}" text-anchor="middle">~${Math.round(pr)}</text>`;
+            s += `<rect x="${f(bx)}" y="${f(py)}" width="${f(w)}" height="${f(t - py)}" fill="none" stroke="currentColor" stroke-opacity=".55" stroke-dasharray="3 3"/>`;
+            const label = `~${Math.round(pr)}`, end = bx + w / 2 + textW(label) / 2 > W; // today's is at the right edge
+            s += `<text x="${f(end ? W : bx + w / 2)}" y="${f(Math.max(py - 3, 9))}" text-anchor="${end ? 'end' : 'middle'}">${label}</text>`;
           }
           hits += `<rect class="hit" data-a="${p.date}" data-b="${p.until || p.date}" x="${f(a)}" y="0" width="${f(b - a)}" height="${bottom}" fill="transparent"/>`;
         }
         return {under: s, over: hits};
       },
       overlay: () => unit ? `<text x="4" y="9" opacity=".7">${unit}</text>` : '',
-      legend: series.map((se) => `${swatch(se.color)} ${esc(se.name)} `).join('') +
-        (projection ? " · dashed box: expected by midnight at the last 24 hours' rate" : '') + note,
+      legend: series.map((se) => `${swatch(se.color)} ${esc(se.name)} `).join(''),
+      about: [projection ? "Dashed box: expected by midnight at the last 24 hours' rate." : '', note].filter(Boolean).join(' '),
       info(sel, z) {
         const p = periods(z).find((q) => sel.a >= q.date && sel.a <= (q.until || q.date));
         return p ? `${periodName(p, bucketOf(z))}: ${info(p, proj(p))}${periodNote(p, bucketOf(z))}` : '';
@@ -753,7 +756,8 @@ if ($('charts')) (() => {
         }
         return {under: s, over};
       },
-      legend: `Band: the usual range for a newborn, ${TEMP[0].toFixed(1)}–${TEMP[1].toFixed(1)} °C; readings outside it in red. A reference, not a diagnosis.`,
+      legend: 'Red: outside the usual range. A reference, not a diagnosis.',
+      about: `Band: the usual range for a newborn, ${TEMP[0].toFixed(1)}–${TEMP[1].toFixed(1)} °C.`,
       info(sel) {
         const r = ts.filter(([t]) => inSel(dateOf(t), sel));
         if (!r.length) return '';
@@ -825,7 +829,8 @@ if ($('charts')) (() => {
         s += `<polyline points="${line(pts)}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
         return {under: s, over: ws.map((w, i) => dot(x(w.at), y(w.g), w, weighingText(ws, i))).join('')};
       },
-      legend: p50.length ? 'Red: weighings. Bands: WHO weight-for-age P3–P97 and P15–P85; dashed: median. A reference, not a diagnosis.'
+      about: p50.length ? 'Bands: WHO weight-for-age P3–P97 and P15–P85; dashed: median.' : '',
+      legend: p50.length ? 'Red: her weighings. A reference, not a diagnosis.'
         : 'To compare with the WHO growth standard, set <code>sex</code> in the config and put the WHO weight-for-age table on the server (see data/README.md).',
       info: (sel) => ws.map((w, i) => i).filter((i) => picked(ws[i], sel)).slice(-3).map((i) => weighingText(ws, i)).join('; '),
     };
@@ -865,7 +870,8 @@ if ($('charts')) (() => {
         const over = ws.map((w, i) => (!w.birth && pts[i]) ? dot(x(w.at), y(w.change), w, `day ${f((w.at - b) / 86400)}: ${signed(w.change, 1)}%${w.change_p ? ' · ' + w.change_p : ''}`) : '').join('');
         return {under: s, over};
       },
-      legend: `Red: her weighings. ${n >= 7 ? `Bands: P${c.percentiles[0]}–P${c.percentiles[n - 1]} and P${c.percentiles[2]}–P${c.percentiles[n - 3]}, dashed` : 'Dashed'}: median, for newborns after ${esc(c.delivery)} (Paul et al., Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days). A reference, not a diagnosis.`,
+      legend: 'Red: her weighings. A reference, not a diagnosis.',
+      about: `${n >= 7 ? `Bands: P${c.percentiles[0]}–P${c.percentiles[n - 1]} and P${c.percentiles[2]}–P${c.percentiles[n - 3]}, dashed` : 'Dashed'}: median, for newborns after ${esc(c.delivery)} (Paul et al., Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days).`,
       info: (sel) => ws.filter((w) => !w.birth && picked(w, sel) && w.at <= b + c.span * 86400)
         .slice(-3).map((w) => `${longDay(dateOf(w.at))}: ${signed(w.change, 1)}% since birth${w.change_p ? ' · ' + w.change_p : ''}`).join('; '),
     };
@@ -912,7 +918,8 @@ if ($('charts')) (() => {
         return {under: s, over: ''};
       },
       overlay: () => `<text x="4" y="16" opacity=".7">bottle ml per kg per day</text><text x="4" y="${y0 - 6}" opacity=".7">grams gained per kg per day</text>`,
-      legend: `Per full day; weights interpolated between weighings. Hollow: also at the breast (not measured). ${fit0.baseline != null
+      legend: 'Hollow: also at the breast (not measured).',
+      about: `Per full day; weights interpolated between weighings. ${fit0.baseline != null
         ? `Baseline (dashed): ~${fit0.baseline} ml/kg a day at zero growth, plus ~${fit0.cost} ml per gram gained (${fit0.days} days).`
         : `No baseline yet: ${esc(fit0.error)}.`}`,
       info(sel) {
@@ -935,7 +942,7 @@ if ($('charts')) (() => {
       bars({
         key: 'bottle', title: 'Bottle per day', unit: 'ml', band: true, projection: pr.total_ml,
         series: [{name: 'breast milk', color: 'var(--milk)', v: (p) => p.breastmilk_ml}, {name: 'formula', color: 'var(--formula)', v: (p) => p.formula_ml}],
-        note: ' · band: the daily target, 150–180 ml/kg (at most 960 ml), until 6 months; in the first days the build-up, 10–20 ml per feed on day 1, 20–30 on day 2 and so on, for the planned number of feeds',
+        note: 'Band: the daily target, 150–180 ml/kg (at most 960 ml), until 6 months; in the first days the build-up, 10–20 ml per feed on day 1, 20–30 on day 2 and so on, for the planned number of feeds.',
         info: (p, proj) => `${num(p.total_ml)} ml (${num(p.breastmilk_ml)} breast milk, ${num(p.formula_ml)} formula)` +
           (p.target_ml ? `, target ${p.target_ml[0]}–${p.target_ml[1]}` : '') + (proj ? `, ~${Math.round(proj)} by midnight` : ''),
       }),
@@ -957,7 +964,7 @@ if ($('charts')) (() => {
       data.periods.some((p) => p.longest_night_gap_min != null) ? bars({
         key: 'night', title: 'Longest night stretch', unit: 'h',
         series: [{name: 'between feeds', color: 'var(--milk)', v: (p) => (p.longest_night_gap_min || 0) / 60}],
-        note: ' (overlapping 00:00–05:00, from the end of one feed to the start of the next; the bar of a day is the night before it)',
+        note: 'The longest time between feeds overlapping 00:00–05:00, from the end of one feed to the start of the next. The bar of a day is the night before it.',
         info: (p) => p.longest_night_gap_min != null ? `longest stretch ${hours(p.longest_night_gap_min)}` : 'no night stretch',
       }) : null,
     ].filter(Boolean);
@@ -993,9 +1000,14 @@ if ($('charts')) (() => {
     const ctx = {x, at, z, W, fit, H};
     let g = STRIPES;
     for (const [py, , strong] of fit.grid) g += `<line x1="0" x2="${f(W)}" y1="${f(py)}" y2="${f(py)}" stroke="currentColor" stroke-opacity="${strong ? '.3' : '.08'}"/>`;
+    let after = -Infinity; // where the label before ends
     for (const [t, label] of c.spec.ticks(t0, t1, z)) {
-      const px = x(t);
-      if (px >= 0 && px <= W) g += `<text x="${f(px)}" y="${H - 4}" text-anchor="${px < 24 ? 'start' : px > W - 24 ? 'end' : 'middle'}">${label}</text>`;
+      const px = x(t), w = textW(label);
+      if (px < 0 || px > W) continue;
+      const a = Math.min(Math.max(px - w / 2, 0), W - w);
+      if (a < after + 4) continue; // moved in from the edge, onto its neighbour
+      after = a + w;
+      g += `<text class="tick" data-l="${f(a)}" data-r="${f(a + w)}" x="${f(a + w / 2)}" y="${H - 4}" text-anchor="middle">${label}</text>`;
     }
     const d = c.spec.draw(ctx);
     let hits = '';
@@ -1010,12 +1022,20 @@ if ($('charts')) (() => {
     c.over.setAttribute('height', H);
     c.over.innerHTML = c.spec.overlay ? c.spec.overlay(ctx) : '';
     s.scrollLeft = left;
+    trim(c);
     c.ctx = ctx;
     c.fitKey = fit.key;
     const all = (span()[1] - span()[0]) / 86400;
     c.card.querySelector('[data-z="-1"]').disabled = zoom >= all;
     c.card.querySelector('[data-z="1"]').disabled = zoom <= ZOOMS[0];
     mark(c);
+  }
+  // Hides the date labels that the edge of the view would cut off.
+  function trim(c) {
+    const a = c.scroll.scrollLeft, b = a + c.scroll.clientWidth;
+    for (const el of c.scroll.querySelectorAll('.tick')) {
+      el.classList.toggle('cut', Number(el.dataset.l) < a - 1 || Number(el.dataset.r) > b + 1);
+    }
   }
   // After scrolling: fit the scale to what is in view now.
   function settled(c) {
@@ -1028,10 +1048,12 @@ if ($('charts')) (() => {
   function build() {
     const keep = charts.length ? anchorOf(ref()) : null;
     const list = specs();
+    // Explanations opened stay open when the page updates.
+    const open = new Set([...root.querySelectorAll('.chart details[open]')].map((d) => d.closest('.chart').dataset.key));
     let html = data.viewer ? '<p class="mut">Up to and including yesterday.</p>' : '';
     for (const sp of list) {
       html += `<div class="card chart" data-key="${sp.key}"><div class="chart-head"><h2>${esc(sp.title)}</h2><span class="zoom"><button type="button" data-z="-1" aria-label="Zoom out">−</button><button type="button" data-z="1" aria-label="Zoom in">+</button></span></div>` +
-        `<div class="plot"><svg class="yaxis" width="${AXIS}"></svg><div class="scroll"></div><svg class="over"></svg></div><p class="pick"></p><p class="mut">${sp.legend}</p></div>`;
+        `<div class="plot"><svg class="yaxis" width="${AXIS}"></svg><div class="scroll"></div><svg class="over"></svg></div><p class="pick"></p><p class="mut">${sp.legend}</p>${sp.about ? `<details${open.has(sp.key) ? ' open' : ''}><summary>About this chart</summary><p class="mut">${sp.about}</p></details>` : ''}</div>`;
     }
     root.innerHTML = html;
     charts = list.map((sp) => {
@@ -1052,6 +1074,7 @@ if ($('charts')) (() => {
   // stops, each fits its scale to what is in view.
   let settleTimer = null;
   function follow(c) {
+    trim(c);
     if (c === leader && c.ctx) {
       const t = c.ctx.at(c.scroll.scrollLeft);
       for (const o of charts) if (o !== c && o.ctx) o.scroll.scrollLeft = o.ctx.x(t);

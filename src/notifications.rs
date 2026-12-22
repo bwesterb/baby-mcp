@@ -138,13 +138,15 @@ pub async fn page(State(app): State<Arc<App>>, headers: HeaderMap) -> Result<Res
         for (id, label, created, last_ok, last_error) in devices {
             let state = match (last_ok, last_error) {
                 (_, Some(e)) => format!("last send failed: {}", esc(&e)),
-                (Some(t), None) => format!("last delivered {}", esc(&app.clock.fmt(t))),
+                (Some(t), None) => {
+                    format!("last delivered {}", esc(&app.clock.fmt_day_time(t, now())))
+                }
                 (None, None) => "nothing sent yet".into(),
             };
             body += &format!(
                 r#"<tr><td>{}<div class="sub">added {} · {state}</div></td><td><form method="post" action="/notifications/remove"><input type="hidden" name="id" value="{id}"><button>Remove</button></form></td></tr>"#,
                 esc(&label),
-                esc(&app.clock.fmt(created)),
+                esc(&app.clock.fmt_day_time(created, now())),
             );
         }
         body += "</table>";

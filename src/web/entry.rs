@@ -86,7 +86,8 @@ fn field_chip(name: &str, v: &Value) -> (String, bool) {
 fn changes(clock: &Clock, old: &en::Entry, new: &en::Entry) -> Vec<Line> {
     let mut out = vec![];
     if old.at != new.at {
-        out.push(Line::Change("time", clock.fmt(old.at), clock.fmt(new.at)));
+        let f = |t: i64| clock.fmt_day_time(t, now());
+        out.push(Line::Change("time", f(old.at), f(new.at)));
     }
     if old.duration_s != new.duration_s {
         let d = |x: Option<i64>| x.map(crate::time::fmt_dur).unwrap_or("none".into());
@@ -278,9 +279,10 @@ pub async fn entry_page(
             .unwrap_or_else(|| format!("user {u}"))
     };
     let mut body = format!(
-        r#"<div class="card"><h1>{} {}</h1><p class="mut"><a href="/?day={day}">📅 {day}</a> · entry {id}{}</p><p>{}</p>"#,
+        r#"<div class="card"><h1>{} {}</h1><p class="mut"><a href="/?day={day}">📅 {}</a> · entry {id}{}</p><p>{}</p>"#,
         if cur.deleted { "🗑️" } else { "📝" },
-        esc(&clock.fmt(cur.at)),
+        esc(&clock.fmt_day_time(cur.at, now())),
+        esc(&clock.fmt_day(cur.at, now())),
         if cur.deleted { " · deleted" } else { "" },
         esc(&cur.text),
     );
@@ -340,7 +342,7 @@ pub async fn entry_page(
         body += &format!(
             r#"<tr><td class="time">v{}<div class="sub">{}</div></td><td class="hist">{}{}</td></tr>"#,
             v.version,
-            esc(&clock.fmt(v.changed_at)),
+            esc(&clock.fmt_day_time(v.changed_at, now())),
             if items.is_empty() {
                 r#"<div class="mut">no visible change</div>"#.to_string()
             } else {

@@ -237,7 +237,7 @@ fn log_card(
             esc(&clock.fmt_time(e.at)),
             attention_flag(e),
             esc(&e.text),
-            sub_line(&entry_summary(e)),
+            summary_line(e),
             attention_why(e)
         );
     }
@@ -258,6 +258,20 @@ fn sub_line(s: &str) -> String {
     } else {
         format!(r#"<div class="sub">{}</div>"#, esc(s))
     }
+}
+
+/// An entry's shorthand as the smaller second line, each part kept together
+/// (😴 with its arrow).
+fn summary_line(e: &en::Entry) -> String {
+    let s = entry_summary(e);
+    if s.is_empty() {
+        return s;
+    }
+    let parts: Vec<String> = s
+        .split(" · ")
+        .map(|p| format!(r#"<span class="chg">{}</span>"#, esc(p)))
+        .collect();
+    format!(r#"<div class="sub">{}</div>"#, parts.join(" · "))
 }
 
 /// Who needs to look at an entry (`Entry::attention_by`): emoji and words.
@@ -368,7 +382,7 @@ pub async fn status(
         baby.birth
             .map(|b| format!("{} old · ", fmt_age(clock, b, t)))
             .unwrap_or_default(),
-        esc(&clock.fmt(t))
+        esc(&clock.fmt_day_time(t, t))
     );
 
     // Needs attention, first: today's and older.
@@ -378,7 +392,7 @@ pub async fn status(
             body += &format!(
                 "<tr><td class=\"time\"><a href=\"/entry/{}\">{}</a>{}</td><td>{}{}</td></tr>",
                 e.entry_id,
-                esc(&clock.zoned(e.at).strftime("%m-%d %H:%M").to_string()),
+                esc(&clock.fmt_recent(e.at, t)),
                 attention_flag(e),
                 esc(&e.text),
                 attention_why(e)

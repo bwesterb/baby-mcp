@@ -32,6 +32,31 @@ impl Clock {
         self.zoned(ts).strftime("%Y-%m-%d %H:%M").to_string()
     }
 
+    /// For people: "Thu 5 Nov", with the year when it isn't the year of `now`.
+    pub fn fmt_day(&self, ts: i64, now: i64) -> String {
+        let (z, n) = (self.zoned(ts), self.zoned(now));
+        let format = if z.year() == n.year() {
+            "%a %-d %b"
+        } else {
+            "%a %-d %b %Y"
+        };
+        z.strftime(format).to_string()
+    }
+
+    /// For people: "Thu 5 Nov, 03:10" (see `fmt_day`).
+    pub fn fmt_day_time(&self, ts: i64, now: i64) -> String {
+        format!("{}, {}", self.fmt_day(ts, now), self.fmt_time(ts))
+    }
+
+    /// For people: just the time today, else with the day.
+    pub fn fmt_recent(&self, ts: i64, now: i64) -> String {
+        if self.day(ts) == self.day(now) {
+            self.fmt_time(ts)
+        } else {
+            self.fmt_day_time(ts, now)
+        }
+    }
+
     /// "03:10"
     pub fn fmt_time(&self, ts: i64) -> String {
         self.zoned(ts).strftime("%H:%M").to_string()
@@ -228,6 +253,19 @@ mod tests {
         // 18:00 that day: 19 hours after its start (one hour repeats).
         assert_eq!(c.fmt(c.at_hour(start + 3600, 18)), "2026-10-25 18:00");
         assert_eq!(c.at_hour(start, 18) - start, 19 * 3600);
+    }
+
+    #[test]
+    fn for_people() {
+        let c = clock();
+        let at = |s: &str| c.parse(s, 0).unwrap();
+        let now = at("2026-11-05 10:00");
+        assert_eq!(c.fmt_recent(at("2026-11-05 03:10"), now), "03:10");
+        assert_eq!(
+            c.fmt_recent(at("2026-11-04 23:50"), now),
+            "Wed 4 Nov, 23:50"
+        );
+        assert_eq!(c.fmt_day(at("2025-12-31 12:00"), now), "Wed 31 Dec 2025");
     }
 
     #[test]

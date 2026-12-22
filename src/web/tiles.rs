@@ -7,6 +7,9 @@ use crate::time::fmt_dur;
 /// The feed tile's title: it comes first, and larger.
 const FEED: &str = "🍼 Feed";
 
+/// A vitamin's last day is shown this long before.
+const UNTIL_SHOWN: i64 = 14 * 86400;
+
 /// One "what's next" tile: the expected time (or that it is overdue), and
 /// small, when it last happened.
 pub(super) struct Next {
@@ -43,14 +46,18 @@ impl Tile<'_> {
                 esc(self.sub)
             )
         };
+        let last = if self.last.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<div class="last">{}</div>"#, esc(self.last))
+        };
         let html = format!(
-            r#"<div class="next{}{}"><div class="t">{}</div><div class="v">{}</div>{sub}{}<div class="last">{}</div></div>"#,
+            r#"<div class="next{}{}"><div class="t">{}</div><div class="v">{}</div>{sub}{}{last}</div>"#,
             if self.title == FEED { " feed" } else { "" },
             if self.warn { " overdue" } else { "" },
             esc(self.title),
             esc(self.when),
             self.extra,
-            esc(self.last)
         );
         Next {
             title: self.title,
@@ -327,6 +334,7 @@ fn vitamins_tile(clock: &Clock, v: &Vitamins, now: i64) -> Option<Next> {
     let until: Vec<String> = v
         .all()
         .iter()
+        .filter(|x| (now..now + UNTIL_SHOWN).contains(&x.until))
         .map(|x| {
             format!(
                 "{} until {}",
@@ -565,8 +573,16 @@ mod tests {
             "{}",
             t.html
         );
+        assert!(!t.html.contains("until"), "{}", t.html);
+        // The last day of a vitamin: only in its last two weeks.
+        let t = vitamins_tile(
+            &clock,
+            &v((true, false), (true, false)),
+            at("2026-01-10 10:00"),
+        )
+        .unwrap();
         assert!(
-            t.html.contains("K until 22 Jan 2026 · D until 30 Oct 2029"),
+            t.html.contains("K until 22 Jan 2026") && !t.html.contains("D until"),
             "{}",
             t.html
         );

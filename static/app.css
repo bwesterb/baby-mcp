@@ -71,3 +71,5 @@ svg .band{fill:currentColor;opacity:.12}
 @media (max-width:560px){main{display:flex;flex-direction:column;padding:calc(12px + env(safe-area-inset-top)) 16px calc(84px + env(safe-area-inset-bottom))}.who{order:1;justify-content:center;margin-top:12px}main>footer{order:2;margin-top:14px}
 nav.tabs{position:fixed;z-index:5;left:0;right:0;bottom:0;margin:0;gap:0;flex-wrap:nowrap;padding:6px 8px calc(6px + env(safe-area-inset-bottom));background:var(--card);border-top:1px solid var(--bd)}.tabs a{flex:1;flex-direction:column;gap:0;font-size:12px;line-height:1.3;padding:4px 0}.tabs i,.tabs img{font-size:22px;line-height:28px;height:28px;width:auto}.tabs i,.tabs a>img{box-sizing:content-box;padding:1px 14px;border-radius:999px}.tabs a[aria-current]>:first-child{background:var(--hero)}}
 .chart .mut{font-size:13px}
+.tick.cut{visibility:hidden}.chart details{font-size:13px}.chart summary{color:var(--acc);cursor:pointer;padding:4px 0}.chart details .mut{margin-top:2px}
+.hist .chg{white-space:normal}.hist .chg .chip{display:inline-block;margin:2px 0}
