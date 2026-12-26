@@ -155,6 +155,13 @@ async fn connect(t: &T) -> (String, String, String) {
     )
     .await;
     assert_eq!(r.status, StatusCode::OK);
+    // Browsers hold the redirect after the post to form-action too: it must
+    // let through what `redirect_allowed` does.
+    let csp = r.headers[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+    assert!(
+        csp.contains("form-action 'self' https: http://localhost:* http://127.0.0.1:*;"),
+        "{csp}"
+    );
     let rid = r
         .body
         .split(r#"name="rid" value=""#)

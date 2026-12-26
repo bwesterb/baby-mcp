@@ -128,10 +128,12 @@ pub fn render(p: Page) -> Response {
     // Not no-referrer: then browsers send `Origin: null` on form posts, which the
     // same-origin check (rightly) refuses. same-origin still sends nothing to other sites.
     h.insert("referrer-policy", HeaderValue::from_static("same-origin"));
+    // form-action also holds for where a post redirects to: OAuth clients, on
+    // https or on the user's own device (`redirect_allowed` in auth.rs).
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; form-action 'self' https:; frame-ancestors 'none'; base-uri 'none'",
+            "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; manifest-src 'self'; worker-src 'self'; connect-src 'self'; form-action 'self' https: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'",
         ),
     );
     (StatusCode::OK, h, html).into_response()
