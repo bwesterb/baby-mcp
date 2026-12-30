@@ -11,6 +11,7 @@
 //! The plan of the nurse, midwife or doctor always takes precedence.
 
 use crate::entries::{Baby, Entry};
+use crate::status::FEED_GAP_MIN;
 use crate::time::{Clock, fmt_dur};
 use serde_json::{Value, json};
 
@@ -117,8 +118,6 @@ pub struct Inputs<'a> {
     pub birth_weight_g: Option<f64>,
     /// Feeds per 24 h to plan for at least (on top of the NVK minimum).
     pub aim_feeds: Option<f64>,
-    /// Seconds before a feed to start the routine (diaper first).
-    pub prep_s: i64,
     /// Latest known weight in grams (a weighing, or else the birth weight).
     pub weight_g: f64,
     /// Non-deleted entries from at least the last three full days up to now, oldest first.
@@ -413,7 +412,9 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
     // Feed times for the NVK limits: the starts (the cautious side); the next
     // feed after the end of the last one (its last top-up).
     let feed_times: Vec<i64> = eps.iter().map(|f| f.0).collect();
-    let per_feed = target / feeds;
+    // A normal feed: over the planned number of feeds when she feeds more
+    // often than that, so that many small feeds don't ask for small feeds.
+    let per_feed = target / feeds.min(planned);
     let latest = (!feed_times.is_empty()).then(|| latest(&min, &feed_times));
     let plan = day_plan(clock, i, target, per_feed, latest.as_ref().map(|l| l.0));
     Guidance {
@@ -431,7 +432,6 @@ pub fn guidance(clock: &Clock, i: &Inputs) -> Guidance {
         max_gap,
         aim: i.aim_feeds,
         latest,
-        prep_s: i.prep_s,
         warnings: warnings(clock, &min, i.aim_feeds, &feed_times, i.birth, i.now),
         breast_side: breast_side(i.entries, i.now),
         min,
@@ -463,7 +463,6 @@ pub struct Guidance {
     pub min: Minimum,
     /// The latest next feed under the NVK minimum, and why.
     pub latest: Option<(i64, String)>,
-    pub prep_s: i64,
     pub warnings: Vec<Warning>,
     pub breast_side: Option<BreastSide>,
     /// A weight change below P25 for the delivery mode.
@@ -488,14 +487,6 @@ pub struct BreastSide {
 }
 
 impl Guidance {
-    /// The latest time to start (with a preparation time).
-    pub fn latest_start(&self) -> Option<i64> {
-        self.latest
-            .as_ref()
-            .filter(|_| self.prep_s > 0)
-            .map(|(t, _)| t - self.prep_s)
-    }
-
     /// The guidance for the `status` tool; the fixed rules (the rule of
     /// thumb, the NVK source) are in the tool's description, the next feed's
     /// amount and latest time in its `next_feed` (`next_feed_json`).
@@ -508,7 +499,7 @@ impl Guidance {
             "feeds_per_day_basis": if self.per_day.is_empty() { "default".to_string() } else {
                 format!("median of the last {} full day(s): {:?}", self.per_day.len(), self.per_day.iter().map(|x| *x as i64).collect::<Vec<_>>())
             },
-            "day_plan": self.plan.to_json(clock, self.prep_s),
+            "day_plan": self.plan.to_json(clock),
             "minimum": {"feeds_per_day": self.min.feeds, "max_pause": fmt_dur(self.min.max_pause), "rule": self.min.rule},
         });
         if let Some((lo, hi)) = self.range {
@@ -549,9 +540,6 @@ impl Guidance {
             out["latest_at"] = json!(clock.fmt(*latest));
             out["latest_reason"] = json!(why);
         }
-        if let Some(t) = self.latest_start() {
-            out["latest_start_at"] = json!(clock.fmt(t));
-        }
         out
     }
 }
@@ -560,7 +548,8 @@ impl Guidance {
 /// DAY_FROM_HOUR to DAY_FROM_HOUR; the night (NIGHT_FROM_HOUR on) is left to
 /// her. During the day: what is left of the target after what she usually
 /// drinks at night, in feeds of at most what she usually manages, the last
-/// one by the night and 2 hours apart: the next one is due by `feed_by`.
+/// one by the night and 2 hours apart (also from the last feed; no more feeds
+/// than fit that way): the next one is due by `feed_by`.
 #[derive(Debug, Clone, Default)]
 pub struct DayPlan {
     pub day_start: i64,
@@ -582,7 +571,8 @@ pub struct DayPlan {
     pub max_from: usize,
     pub feeds_needed: u32,
     /// When the next feed is due for the day's total (no later than the
-    /// NVK's latest); None at night or when on track.
+    /// NVK's latest); None at night, when on track, or when no feed fits
+    /// before the night.
     pub feed_by: Option<i64>,
     pub amount: f64,
 }
@@ -695,10 +685,22 @@ pub fn day_plan(
     let feeds_needed = if in_night || remaining <= 0.0 {
         0
     } else {
-        (remaining / max_per_feed - FEEDS_SLACK).ceil().max(1.0) as u32
+        let needed = (remaining / max_per_feed - FEEDS_SLACK).ceil().max(1.0) as u32;
+        // As many as fit before the night, from 2 hours after the last feed
+        // (not from now: a feed that is late stays late).
+        let eps = crate::entries::feed_episodes(i.entries.iter().filter(|e| e.at <= now));
+        let fit = eps.last().map_or(u32::MAX, |&(_, last)| {
+            let room = night_start - (last + FEED_GAP_MIN);
+            if room < 0 {
+                0
+            } else {
+                (room / FEED_GAP_MIN) as u32 + 1
+            }
+        });
+        needed.min(fit)
     };
     let feed_by = (feeds_needed > 0).then(|| {
-        let by = night_start - (feeds_needed as i64 - 1) * crate::status::FEED_GAP_MIN;
+        let by = night_start - (feeds_needed as i64 - 1) * FEED_GAP_MIN;
         latest.map_or(by, |l| by.min(l))
     });
     let amount = if feeds_needed > 0 {
@@ -724,7 +726,7 @@ pub fn day_plan(
 }
 
 impl DayPlan {
-    pub fn to_json(&self, clock: &Clock, prep_s: i64) -> Value {
+    pub fn to_json(&self, clock: &Clock) -> Value {
         let mut v = json!({
             "day": format!("{} to {}", clock.fmt(self.day_start), clock.fmt(clock.at_hour(clock.next_day_start(self.day_start), DAY_FROM_HOUR))),
             "night_from": clock.fmt(self.night_start),
@@ -743,7 +745,6 @@ impl DayPlan {
         }
         if let Some(t) = self.feed_by {
             v["feed_by"] = json!(clock.fmt(t));
-            v["feed_by_start"] = json!(clock.fmt(t - prep_s));
         }
         v
     }
@@ -921,7 +922,6 @@ pub fn for_status(
             birth,
             birth_weight_g: baby.birth_weight_g,
             aim_feeds: baby.aim_feeds_per_day,
-            prep_s: baby.feed_prep_s,
             weight_g: weight,
             entries,
         },
@@ -1006,7 +1006,6 @@ mod tests {
                 birth,
                 birth_weight_g: Some(3900.0),
                 aim_feeds: Some(7.0),
-                prep_s: 0,
                 weight_g: 3720.0,
                 entries: &es,
             },
@@ -1164,7 +1163,6 @@ mod tests {
                 birth,
                 birth_weight_g: Some(3900.0),
                 aim_feeds: None,
-                prep_s: 0,
                 weight_g: 3720.0,
                 entries: &es,
             },
@@ -1267,7 +1265,6 @@ mod tests {
             delivery: None,
             change: None,
             aim_feeds_per_day: None,
-            feed_prep_s: 0,
         };
         let es = [entry(
             at("2026-02-27 08:00"),
@@ -1327,7 +1324,6 @@ mod tests {
             birth,
             birth_weight_g: Some(3500.0),
             aim_feeds: Some(7.0),
-            prep_s: 0,
             weight_g: 4000.0,
             entries: &es,
         };
@@ -1361,6 +1357,34 @@ mod tests {
         );
         let night = day_plan(&clock, &i(at("2025-11-09 23:30")), 660.0, 94.0, None);
         assert!(night.in_night && night.feed_by.is_none());
+        // Far behind: 906 ml to go would be 10 feeds, but from 13:00 (2 hours
+        // after the last feed) only 6 fit before the night; not sooner.
+        for now in ["2025-11-09 11:30", "2025-11-09 14:00"] {
+            let p = day_plan(&clock, &i(at(now)), 1280.0, 94.0, None);
+            assert_eq!(
+                (p.feeds_needed, p.feed_by),
+                (6, Some(at("2025-11-09 13:00"))),
+                "{now}: {p:?}"
+            );
+        }
+        // A feed within 2 hours of the night: none fits before it.
+        let mut late = es.clone();
+        late.push(entry(
+            at("2025-11-09 21:39"),
+            json!({"bottle_formula_ml": 90}),
+        ));
+        let p = day_plan(
+            &clock,
+            &Inputs {
+                entries: &late,
+                ..i(at("2025-11-09 22:15"))
+            },
+            660.0,
+            94.0,
+            None,
+        );
+        assert!(p.remaining > 0.0);
+        assert_eq!((p.feeds_needed, p.feed_by), (0, None));
         // On track (a big day so far): no "feed by", a normal feed.
         let p = day_plan(&clock, &i(at("2025-11-09 14:00")), 300.0, 94.0, None);
         assert_eq!((p.feeds_needed, p.feed_by, p.amount), (0, None, 95.0));
@@ -1403,7 +1427,6 @@ mod tests {
                 birth,
                 birth_weight_g: Some(3900.0),
                 aim_feeds: None,
-                prep_s: 0,
                 weight_g: 3600.0,
                 entries: &[],
             },
@@ -1432,7 +1455,6 @@ mod tests {
                 birth,
                 birth_weight_g: Some(3900.0),
                 aim_feeds: None,
-                prep_s: 0,
                 weight_g: 3680.0,
                 entries: &es,
             },
@@ -1463,6 +1485,36 @@ mod tests {
         assert_eq!(fmt_dur(gap), "3h00m");
     }
 
+    /// Many small feeds: a normal feed is still the target over the aim.
+    #[test]
+    fn frequent_feeds_do_not_shrink_the_amount() {
+        let clock = Clock::new("Europe/Amsterdam").unwrap();
+        let at = |s: &str| clock.parse(s, 0).unwrap();
+        // 10 feeds a day, one in three of 110 ml, the others 60.
+        let mut es = vec![];
+        for d in 3..=6 {
+            let day = at(&format!("2025-11-0{d} 00:30"));
+            for k in 0..10 {
+                let ml = if k % 3 == 0 { 110 } else { 60 };
+                es.push(entry(day + k * 8640, json!({"bottle_formula_ml": ml})));
+            }
+        }
+        let g = guidance(
+            &clock,
+            &Inputs {
+                now: at("2025-11-06 23:30"),
+                birth: at("2025-10-02 12:00"),
+                birth_weight_g: Some(3900.0),
+                aim_feeds: Some(7.0),
+                weight_g: 5000.0,
+                entries: &es,
+            },
+        );
+        // 825 ml / 7, not / 10; at most what she manages at her fuller feeds.
+        assert_eq!((g.feeds, round5(g.per_feed)), (10.0, 120.0));
+        assert_eq!(g.amount_ml, 110.0);
+    }
+
     #[test]
     fn feeds_per_day_clamped_and_amount_capped() {
         let clock = Clock::new("Europe/Amsterdam").unwrap();
@@ -1484,7 +1536,6 @@ mod tests {
                 birth,
                 birth_weight_g: Some(3900.0),
                 aim_feeds: None,
-                prep_s: 0,
                 weight_g: 4000.0,
                 entries: &es,
             },

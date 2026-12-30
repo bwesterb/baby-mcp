@@ -397,8 +397,6 @@ pub struct Baby {
     pub delivery: Option<crate::growth::Delivery>,
     pub change: Option<std::sync::Arc<crate::growth::WeightChange>>,
     pub aim_feeds_per_day: Option<f64>,
-    /// Seconds before a feed to start the routine (diaper first).
-    pub feed_prep_s: i64,
 }
 
 impl Baby {
@@ -707,7 +705,6 @@ pub mod tests {
             delivery: None,
             change: None,
             aim_feeds_per_day: None,
-            feed_prep_s: 0,
         };
         let at = |s: &str| clock.parse(s, 0).unwrap();
         let e = |t: &str, wet: bool| crate::status::entry(at(t), json!({"wet": wet}));
@@ -796,7 +793,6 @@ pub mod tests {
                 delivery: None,
                 change: None,
                 aim_feeds_per_day: None,
-                feed_prep_s: 0,
             },
             &es,
             at("2025-11-07 00:00"),
@@ -831,7 +827,7 @@ pub mod tests {
             let baby = Baby { name: "B".into(), birth: Some(clock.parse("2025-10-31 16:40", 0).unwrap()),
                               birth_weight_g: Some(3900.0), sex: Some(crate::growth::Sex::Female),
                               growth: crate::growth::Table::for_tests(), delivery: Some(crate::growth::Delivery::Cesarean),
-                              change: crate::growth::WeightChange::for_tests(), aim_feeds_per_day: None, feed_prep_s: 0 };
+                              change: crate::growth::WeightChange::for_tests(), aim_feeds_per_day: None };
             for (t, f) in [("2025-10-28 19:00", json!({"bath": "with_soap"})), ("2025-11-02 19:00", json!({"bath": "sponge"}))] {
                 insert(c, u, &NewEntry { at: clock.parse(t, now).unwrap(), duration_s: None, text: t.into(),
                     fields: fields(f), attention_by: 0, attention_why: None }, now).unwrap();

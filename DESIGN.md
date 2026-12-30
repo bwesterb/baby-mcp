@@ -234,7 +234,7 @@ Tools:
 | `entries` | Entries in a time range (default: today), oldest first; at most `limit` (default 200, at most 500), with `truncated` and `next_from` to continue. |
 | `history` | All versions of one entry. |
 | `attention` | Entries that need attention, by person and/or agent. |
-| `status` | Overview: the last feed, diapers, temperature and weight, with how long ago; the next feed (`next_feed_estimate`: the end of the last feed + the median recent gap, at least 2 hours and at most the longest gap the feeding plan allows; `next_feed_start` moved up by the preparation time); the wet-diaper warning; feeding guidance; the sleep side; bath and vitamins; growth percentiles; today's and last 24 h totals; entries needing attention. Diapers aren't predicted (they're checked at feeds). |
+| `status` | Overview: the last feed, diapers, temperature and weight, with how long ago; the next feed (`next_feed_estimate`: the end of the last feed + the median recent gap, at least 2 hours and at most the longest gap the feeding plan allows); the wet-diaper warning; feeding guidance; the sleep side; bath and vitamins; growth percentiles; today's and last 24 h totals; entries needing attention. Diapers aren't predicted (they're checked at feeds). |
 | `stats` | Per-day totals for a range: ml of each kind, breast minutes, feeds, diapers, temperature range, weight vs birth weight. |
 | `fields` | The field registry. |
 | `sql` | Read-only SQL for questions the other tools don't answer: a separate read-only connection, an SQLite authorizer that only allows reading `entry`, `entry_old`, `suggestion`, `json_each`/`json_tree` and `user` (id and names) — never credentials or tokens — 500 rows, 5 seconds. |
@@ -414,9 +414,14 @@ what she had since 07:00. What remains of the target after the night and
 since 07:00 is split into feeds of at most what she usually manages (the
 75th percentile of her bottle-only feeds of the last 2 days, top-ups
 included). The amount is that share (at least a normal feed, the target ÷
-feeds per day, and at most the 75th percentile); `day_plan.feed_by` is when
+feeds per day, and at most the 75th percentile; when she feeds more often
+than planned, ÷ the planned number, so many small feeds don't ask for small
+feeds); `day_plan.feed_by` is when
 the first of those feeds is due for the last one to be at 23:00 with 2 hours
-between them, never later than the NVK's latest. When that is earlier than
+between them, never later than the NVK's latest. The first is also at least 2
+hours after the last feed (the parents' aim: fewer, fuller feeds), so no more
+feeds are planned than fit that way before 23:00, even when that falls short
+of the total; only the NVK's latest can come sooner. When that is earlier than
 her rhythm's estimate (below), it is the time on the feed tile, in the
 notifications and on the timeline ("🎯 N feeds of ~X ml still to go before
 23:00"). The rhythm estimate is `status`'s next-feed estimate: the end of the last feed plus the median recent gap, at
@@ -434,10 +439,9 @@ and drinks well. On top of that, `aim_feeds_per_day` in the config
 (e.g. 7) raises the planned number of feeds. Warnings (Feed tile, `status`,
 and the "Feeding minimum" notification, once each): from 1 hour before the
 longest pause since the last feed, and when (within the hour) the last 24 hours
-would hold fewer than the minimum number of feeds; once per last feed. `feed_prep_minutes` (e.g. 15)
-moves the feed tile, "start by" and the "feed soon" notification up by that
-much, because the routine starts with the diaper; "feed overdue" and the NVK
-limits stay about the feed itself. Which breast to start with: the side with fewer
+would hold fewer than the minimum number of feeds; once per last feed. The diaper
+is checked after the feed, so times are about the feed itself, without time
+to prepare (there was a `feed_prep_minutes`; a config with it still loads). Which breast to start with: the side with fewer
 minutes over the last 24 hours when clearly less (≥ 10 min and ≥ 20% of the
 total), else the other side than the one used most at the last breastfeed
 (feed tile, "feed soon" notification, `feeding_guidance.breast_side`). Growth is a check, not a
@@ -471,8 +475,7 @@ Web Push (RFC 8030) with aes128gcm message encryption (RFC 8291) and VAPID
 worker at `/sw.js`; on iOS only from the home-screen app), lists the user's
 devices, sends a test, and has per-user choices (default on):
 
-- **Feed soon**: 15 minutes before it's time to start the next feed (the
-  estimate less `feed_prep_minutes`, as on the feed tile);
+- **Feed soon**: 15 minutes before the next feed is due (as on the feed tile);
 - **Feed overdue**: 30 minutes after the estimate (not after 3 hours: nobody
   is logging);
 - **Feeding minimum**: an NVK warning (see Feeding guidance), once each;

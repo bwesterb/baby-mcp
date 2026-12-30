@@ -115,7 +115,6 @@ takes precedence.
 | `baby.name`, `baby.birth`, `baby.birth_weight_g` | the baby |
 | `baby.sex`, `baby.delivery` | select the WHO standard and the weight-change reference |
 | `baby.aim_feeds_per_day` | plan at least this many feeds per 24 h |
-| `baby.feed_prep_minutes` | start the routine (diaper first) this long before a feed |
 
 ## Building and running
 

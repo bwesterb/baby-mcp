@@ -150,23 +150,11 @@ fn amount_line(clock: &Clock, g: &crate::feeding::Guidance) -> String {
         s += &format!(r#"<div class="side warn">⚠️ {}</div>"#, esc(&w.text));
     }
     if let Some((latest, why)) = &g.latest {
-        match g.latest_start() {
-            Some(start) => {
-                s += &format!(
-                    r#"<div class="side">⏳ start by {} <span class="mut">(feed by {} · {})</span></div>"#,
-                    esc(&hm(start)),
-                    esc(&hm(*latest)),
-                    esc(why)
-                )
-            }
-            None => {
-                s += &format!(
-                    r#"<div class="side">⏳ at the latest {} <span class="mut">({})</span></div>"#,
-                    esc(&hm(*latest)),
-                    esc(why)
-                )
-            }
-        }
+        s += &format!(
+            r#"<div class="side">⏳ at the latest {} <span class="mut">({})</span></div>"#,
+            esc(&hm(*latest)),
+            esc(why)
+        );
     }
     s
 }
@@ -199,24 +187,13 @@ fn sleep_line(v: &SleepFacing) -> String {
     )
 }
 
-/// The feed tile: when to start the next feed, how much, and which sides.
+/// The feed tile: when the next feed is due, how much, and which sides.
 fn feed_tile(clock: &Clock, s: &Status) -> Next {
     let feed_what = s
         .last_feed
         .as_ref()
         .map(|e| feed_summary(&e.fields))
         .unwrap_or_default();
-    // With a preparation time, the tile shows when to start (diaper first).
-    let (feed_next, prep_line) = match s.feed_due() {
-        Some(at) if s.prep_s > 0 => (
-            s.feed_start(),
-            format!(
-                r#"<div class="side">🧷 diaper first; feed ~{}</div>"#,
-                esc(&clock.fmt_time(at))
-            ),
-        ),
-        at => (at, String::new()),
-    };
     // Earlier than she'd ask, for the day's total: say why, and her rhythm.
     let plan_line = match (
         s.feed_by(),
@@ -235,7 +212,7 @@ fn feed_tile(clock: &Clock, s: &Status) -> Next {
         _ => String::new(),
     };
     let extra = format!(
-        "{prep_line}{plan_line}{}{}",
+        "{plan_line}{}{}",
         s.guidance
             .as_ref()
             .map(|g| amount_line(clock, g))
@@ -248,7 +225,7 @@ fn feed_tile(clock: &Clock, s: &Status) -> Next {
         clock,
         FEED,
         s.last_feed.as_ref().map(|e| (e.at, feed_what.as_str())),
-        feed_next,
+        s.feed_due(),
         &extra,
         warn,
         s.now,

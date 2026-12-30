@@ -300,7 +300,6 @@ mod tests {
             delivery: Some(crate::growth::Delivery::Cesarean),
             change: crate::growth::WeightChange::for_tests(),
             aim_feeds_per_day: None,
-            feed_prep_s: 0,
         };
         // The last 14 days, per day, with today's projection.
         let (to, from) = (t + 1, at("2025-11-16 00:00"));

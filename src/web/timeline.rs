@@ -174,9 +174,8 @@ pub(super) fn timeline(
 /// One day of the timeline, as an svg at its place in the track: emojis on
 /// three lanes (feeds, diapers, the rest) over a day/night band with the
 /// hours. Today's (`s` given) runs on into the hours ahead with what's
-/// expected: faded, or overdue just after "now" with an red ring. The
-/// expected feed is when to start (diaper first). At the widest zoom, a
-/// summary of the day instead.
+/// expected: faded, or overdue just after "now" with an red ring. At the
+/// widest zoom, a summary of the day instead.
 fn tl_day(
     clock: &Clock,
     tr: &Track,
@@ -535,42 +534,27 @@ fn tl_day(
     };
     // After the next one, more at the usual gap (the same rule as the
     // estimates), from the next one or, if that is overdue, from now: fainter.
-    let later = |next: Option<i64>, gap: Option<i64>, shift: i64| -> Vec<i64> {
+    let later = |next: Option<i64>, gap: Option<i64>| -> Vec<i64> {
         let (Some(next), Some(gap)) = (next, gap) else {
             return vec![];
         };
         let mut out = vec![];
         let mut t = next.max(now) + gap;
-        while t - shift <= to {
-            out.push(t - shift);
+        while t <= to {
+            out.push(t);
             t += gap;
         }
         out
     };
-    // The feed: when to start (diaper first), if there is a preparation time.
     let feed_at = s.feed_due();
-    let prep = s.prep_s.max(0);
-    let feed_label = |t: i64| {
-        if prep > 0 {
-            format!("start (feed ~{})", hm(t + prep))
-        } else {
-            "feed".to_string()
-        }
-    };
-    expect(
-        0,
-        "🍼",
-        feed_at.map(|t| t - prep),
-        feed_at.map(|t| feed_label(t - prep)).unwrap_or_default(),
-        ".45",
-    );
+    expect(0, "🍼", feed_at, "feed".into(), ".45");
     let feed_gap = s.next_feed.map(|f| f.gap);
     // Not when yesterday's feeds replay ahead: they show what comes next.
-    for t in later(feed_at, feed_gap, prep)
+    for t in later(feed_at, feed_gap)
         .into_iter()
         .filter(|_| feed_ghosts == 0)
     {
-        expect(0, "🍼", Some(t), feed_label(t), ".25");
+        expect(0, "🍼", Some(t), "feed".into(), ".25");
     }
     if let Some(v) = s.vitamins.as_ref().filter(|v| !v.to_give().is_empty()) {
         expect(2, "💊", Some(v.remind_at), "vitamins".into(), ".45");
@@ -852,7 +836,7 @@ mod tests {
                 && !past.contains(r#"class="now""#),
             "{past}"
         );
-        // With a preparation time the expected feed is the start.
+        // The expected feed, and fainter the ones after it.
         let mut s2 = s.clone();
         s2.next_feed = Some(crate::status::FeedEstimate {
             at: at("2025-11-07 15:30"),
@@ -860,16 +844,10 @@ mod tests {
             n: 2,
             usual: 3 * 3600 + 1800,
         });
-        s2.prep_s = 15 * 60;
         let all = tl_render(&clock, &tr, &entries, &s2, now, now - TL_PAST, tr.to);
+        assert!(all.contains("15:30 feed (expected)"), "{all}");
         assert!(
-            all.contains("15:15 start (feed ~15:30) (expected)"),
-            "{all}"
-        );
-        assert!(
-            all.contains("18:45 start (feed ~19:00)")
-                && all.contains("01:45 start (feed ~02:00)")
-                && !all.contains("feed ~05:30"),
+            all.contains("19:00 feed") && all.contains("02:00 feed") && !all.contains("05:30 feed"),
             "{all}"
         );
         assert_eq!(

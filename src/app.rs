@@ -108,7 +108,6 @@ impl App {
             delivery: self.cfg.baby.delivery,
             change: self.change.clone(),
             aim_feeds_per_day: self.cfg.baby.aim_feeds_per_day,
-            feed_prep_s: self.cfg.baby.feed_prep_minutes.unwrap_or(0).max(0) * 60,
         }
     }
 }

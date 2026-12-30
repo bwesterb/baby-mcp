@@ -1,8 +1,7 @@
 //! Push notifications: once a minute, work out what is due and push it to
 //! every device of the users who want that kind.
 //!
-//! - `feed_soon`: 15 minutes before it's time to start the next feed (the
-//!   estimate less the preparation time, diaper first: the feed tile's);
+//! - `feed_soon`: 15 minutes before the next feed is due (as on the feed tile);
 //! - `feed_overdue`: 30 minutes after the estimate (not after 3 hours: then
 //!   nobody is logging);
 //! - `feed_warning`: an NVK warning (close to the longest pause, or too few
@@ -26,7 +25,7 @@ pub const KINDS: [(&str, &str, &str); 6] = [
     (
         "feed_soon",
         "Feed soon",
-        "15 minutes before it's time to start (diaper first)",
+        "15 minutes before the next feed is due",
     ),
     (
         "feed_overdue",
@@ -125,22 +124,12 @@ pub fn due(
         };
         let hm = clock.fmt_time(at);
         let last_hm = clock.fmt_time(last);
-        // With a preparation time (diaper first), "soon" counts from the start.
-        let start = status.feed_start().unwrap_or(at);
-        if now >= start - SOON && now < start {
-            let body = if start < at {
-                format!(
-                    "Start around {} (diaper first), feed ~{hm} (last feed {last_hm}){extra}",
-                    clock.fmt_time(start)
-                )
-            } else {
-                format!("Expected around {hm} (last feed {last_hm}){extra}")
-            };
+        if now >= at - SOON && now < at {
             out.push(Notice {
                 kind: "feed_soon",
                 key: last.to_string(),
                 title: format!("🍼 {name}: feed soon"),
-                body,
+                body: format!("Expected around {hm} (last feed {last_hm}){extra}"),
                 url: "/".into(),
                 ttl: (at - now + OVERDUE) as u32,
                 by: None,
@@ -270,13 +259,12 @@ pub fn badge(status: &Status, now: i64) -> Vec<String> {
             e.attention_why.as_deref().unwrap_or("needs attention")
         ));
     }
-    // With a preparation time, "soon" and "overdue" count from the start.
     if let Some(w) = status.guidance.as_ref().and_then(|g| g.warnings.first()) {
         items.push(format!("⚠️ {}", w.text));
-    } else if let Some(start) = status.feed_start() {
-        if now > start {
+    } else if let Some(at) = status.feed_due() {
+        if now > at {
             items.push("🍼 feed overdue".into());
-        } else if start - now <= SOON {
+        } else if at - now <= SOON {
             items.push("🍼 feed due soon".into());
         }
     }
@@ -607,19 +595,6 @@ mod tests {
             n.body,
             "Expected around 13:00 (last feed 10:00) · about 90 ml · then face right"
         );
-        // With 15 minutes' preparation: "soon" from 12:30, saying when to start.
-        let mut prep = status.clone();
-        prep.prep_s = 15 * 60;
-        assert!(
-            due(&c, &clock, &prep, "Eva", at("2025-11-07 12:29"))
-                .unwrap()
-                .is_empty()
-        );
-        let n = &due(&c, &clock, &prep, "Eva", at("2025-11-07 12:31")).unwrap()[0];
-        assert_eq!(
-            n.body,
-            "Start around 12:45 (diaper first), feed ~13:00 (last feed 10:00) · about 90 ml · then face right"
-        );
         assert_eq!(n.key, at("2025-11-07 10:00").to_string());
 
         let new = |text: &str, f: Value, by: i64, attn: i64| {
@@ -754,7 +729,7 @@ mod tests {
             "feed",
             "Eva",
             vec![
-                n("feed_soon", "🍼 Eva: feed soon", "Start around 12:45"),
+                n("feed_soon", "🍼 Eva: feed soon", "Expected around 12:45"),
                 n(
                     "feed_warning",
                     "⚠️ Eva: feeding",
@@ -766,7 +741,7 @@ mod tests {
             (feed.title.as_str(), feed.body.as_str()),
             (
                 "⚠️ Eva: feeding",
-                "Almost 6 h since the last feed\nStart around 12:45"
+                "Almost 6 h since the last feed\nExpected around 12:45"
             )
         );
         let ch = merge(

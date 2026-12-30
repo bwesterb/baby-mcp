@@ -43,8 +43,10 @@ pub struct Baby {
     /// The number of feeds per 24 h to plan for at least (the NVK minimum
     /// applies regardless), e.g. 7.
     pub aim_feeds_per_day: Option<f64>,
-    /// Minutes before a feed to start the routine (diaper first), e.g. 15.
-    pub feed_prep_minutes: Option<i64>,
+    /// No longer used (the diaper is checked after the feed); still accepted,
+    /// so that a config with it keeps loading.
+    #[allow(dead_code)]
+    pub feed_prep_minutes: Option<serde::de::IgnoredAny>,
 }
 
 fn default_listen() -> String {

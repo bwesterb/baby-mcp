@@ -18,8 +18,6 @@ pub struct Status {
     pub now: i64,
     pub last_feed: Option<Entry>,
     pub next_feed: Option<FeedEstimate>,
-    /// Seconds before a feed to start the routine (diaper first).
-    pub prep_s: i64,
     pub last_wet: Option<Entry>,
     pub last_dirty: Option<Entry>,
     pub last_temp: Option<Entry>,
@@ -50,8 +48,9 @@ pub struct FeedEstimate {
     pub usual: i64,
 }
 
-/// The shortest gap the next-feed estimate assumes: snacks and cluster
-/// feeding make the median shorter than a feed rhythm.
+/// The shortest gap to aim for between feeds, in the next-feed estimate and
+/// the day plan: fewer, fuller feeds rather than snacks (which also make the
+/// median gap shorter than a feed rhythm).
 pub const FEED_GAP_MIN: i64 = 2 * 3600;
 
 /// Fewer wet diapers in the last 24 hours than usual for her age.
@@ -165,11 +164,6 @@ impl Status {
         self.feed_by().or(self.next_feed.map(|f| f.at))
     }
 
-    /// When to start the next feed: the due time less the preparation time.
-    pub fn feed_start(&self) -> Option<i64> {
-        self.feed_due().map(|t| t - self.prep_s)
-    }
-
     /// Entries needing a parent (🙋).
     pub fn needs_user(&self) -> impl Iterator<Item = &Entry> {
         self.attention
@@ -192,17 +186,10 @@ impl Status {
             }
         };
         // The next feed, all in one: when (her rhythm, or earlier the day
-        // plan), when to start, how much, and by when at the latest.
+        // plan), how much, and by when at the latest.
         let next_feed = self.feed_due().map(|at| {
             let mut v = json!({"at": clock.fmt(at)});
-            let (k, d) = if self.prep_s > 0 {
-                let start = at - self.prep_s;
-                v["start_at"] = json!(clock.fmt(start));
-                v["prep"] = json!(fmt_dur(self.prep_s));
-                rel(start, "start_in", "start_overdue_by")
-            } else {
-                rel(at, "due_in", "overdue_by")
-            };
+            let (k, d) = rel(at, "due_in", "overdue_by");
             v[k] = json!(d);
             if let Some(f) = self.next_feed {
                 v["basis"] = json!(format!(
@@ -595,7 +582,6 @@ pub fn status(c: &Connection, clock: &Clock, baby: &Baby, now: i64) -> Result<St
             &feed_episodes(since(now - ESTIMATE_BACK)),
             guidance.as_ref().map(|g| g.max_gap),
         ),
-        prep_s: baby.feed_prep_s,
         last_wet: last(&|e| e.is("wet"), "wet = 1")?,
         last_dirty: last(&|e| e.is("dirty"), "dirty = 1")?,
         last_temp: last(&has("temp_c"), "temp_c IS NOT NULL")?,
@@ -701,7 +687,6 @@ mod tests {
             delivery: None,
             change: None,
             aim_feeds_per_day: Some(7.0),
-            feed_prep_s: 900,
         };
         let n = Arc::new(AtomicUsize::new(0));
         db.with(|c| {

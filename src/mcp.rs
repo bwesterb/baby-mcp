@@ -33,7 +33,7 @@ Logging ("drank 60 ml of pumped milk and had a wet diaper"):
 Corrections: `update`, `delete` and `undelete` take the entry id and the version you last saw (every entry you are shown has one, and each change returns the new one); a stale version is refused: look at the entry again before retrying. `history` shows earlier versions.
 Entries typed on the web form wait for an agent (`attention` by agent): extract the fields, set `at` from the text if it names a time (the stored time is when it was typed), and clear the attention.
 
-Answering: use `status` for anything about now: what's next, when and how much. Its feeding guidance is a rule of thumb; a plan from the midwife, nurse or doctor that the user mentions takes precedence, so say so when they differ, and mention that intake at the breast isn't measured. For "when to feed", give the time to start (diaper first) and the feed time; put warnings first. Use `stats` for per-day totals, `entries` for the log, `sql` for anything else.
+Answering: use `status` for anything about now: what's next, when and how much. Its feeding guidance is a rule of thumb; a plan from the midwife, nurse or doctor that the user mentions takes precedence, so say so when they differ, and mention that intake at the breast isn't measured. For "when to feed", give the time and the amount; put warnings first. The parents aim for at least 2 hours between feeds, for fuller feeds instead of snacks: an aim, so if she is clearly hungry sooner, feed her. The diaper is checked after the feed. Use `stats` for per-day totals, `entries` for the log, `sql` for anything else.
 If the user wants something the tools can't do (or only awkwardly), do what you can and call `suggest`."#;
 
 fn field_schema() -> Value {
@@ -76,7 +76,7 @@ fn attention_schema() -> Value {
 fn status_description() -> String {
     use crate::feeding::{DAY_FROM_HOUR, NIGHT_FROM_HOUR};
     format!(
-        "Everything about now, each part with its basis; empty parts left out (counts of 0, no warnings). next_feed: `at` to feed (her rhythm, or earlier to reach the day's total: `why`), `start_at` = at minus prep (diaper first), amount, latest. sleep_facing.next: the side to put her down facing after the next feed. Also diapers, weight, totals, feeding_guidance (until 6 months), bath, vitamins. \
+        "Everything about now, each part with its basis; empty parts left out (counts of 0, no warnings). next_feed: `at` to feed (her rhythm, or earlier to reach the day's total: `why`; 2+ hours after the last, NVK permitting), amount, latest. sleep_facing.next: the side to put her down facing after the next feed. Also diapers, weight, totals, feeding_guidance (until 6 months), bath, vitamins. \
 Rules: day plan {DAY_FROM_HOUR:02}:00–{DAY_FROM_HOUR:02}:00, the night from {NIGHT_FROM_HOUR:02}:00 left to her. Minimum: NVK 2016 (waking newborns to feed). Bath: two a week, alternating with and without soap, due 3.5 days after the last (a sponge wash doesn't count), reminded at 18:00. Vitamins (RIVM): K daily from day 8 to 12 weeks unless {:.0} ml formula a day; D daily from day 8 to 4 years. Sleep: alternate the side the face is turned to after every feed. Growth: WHO weight-for-age (ignores the first days' loss); the change since birth against newborns of the same delivery mode (Paul et al. 2016). References, not a diagnosis.",
         crate::entries::VITAMIN_K_FORMULA_ML
     )
