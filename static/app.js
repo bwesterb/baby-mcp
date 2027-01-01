@@ -778,7 +778,7 @@ if ($('charts')) (() => {
   const GROWTH_REFS = [
     {key: 'tno', name: 'TNO', color: 'var(--milk)', about: () => 'TNO: her weight among Dutch children, breast- and formula-fed (Fifth Dutch Growth Study, 2009); from 1 week for girls, 2 weeks for boys.'},
     {key: 'who', name: 'WHO', color: 'var(--formula)', about: () => 'WHO: her weight by the WHO standard, how breast-fed children in good conditions grow, in six countries. Both are weight for age, and neither models the usual weight loss of the first days, so a dip there is expected.'},
-    {key: 'change', name: 'change', legend: 'change since birth', color: 'var(--add)', about: () => `Change: her weight change since birth in % of birth weight, in the first month, among newborns after ${esc(data.delivery || 'the same kind of birth')} (Paul et al., Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days). It only tells P5 to P95: a point on either may lie beyond it.`},
+    {key: 'change', name: 'Paul et al.', legend: 'Paul et al. (change since birth)', color: 'var(--add)', about: () => `Paul et al.: her weight change since birth in % of birth weight, in the first month, among newborns after ${esc(data.delivery || 'the same kind of birth')} (Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days). It only tells P5 to P95: a point on either may lie beyond it.`},
   ];
   function weighingText(ws, i) {
     const w = ws[i], prev = ws[i - 1];
