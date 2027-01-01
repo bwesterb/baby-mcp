@@ -20,7 +20,7 @@ and skip the WHO-specific checks otherwise.
 
 ## TNO growth reference
 
-Percentiles and the growth chart use, by default, TNO's Dutch weight-for-age reference
+Percentiles use, by default, TNO's Dutch weight-for-age reference
 (Fifth Dutch Growth Study, 2009; Schönbeck et al. 2011), from TNO's R package
 `nlreferences` (<https://github.com/growthcharts/nlreferences>, AGPL-3). Put
 both files, as they are, in the state directory:

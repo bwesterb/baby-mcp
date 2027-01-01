@@ -77,8 +77,9 @@ takes precedence.
   "At the latest" and warnings follow from it.
 - **Which breast to start with**: the side used less over the last 24 hours.
 - **Growth**: weight-for-age percentiles from TNO's Dutch reference (the WHO's in the
-  first week or two), a growth chart against either (a switch on the chart), and the first-month weight change
+  first week or two), and the first-month weight change
   against newborns with the same delivery mode (Paul et al., Pediatrics 2016).
+  One chart shows all three percentiles over time.
   The tables are not in this repository; see [`data/README.md`](data/README.md).
 - **Vitamins**: K daily from day 8 until 12 weeks (not on a day after at
   least 500 ml of formula, which has enough vitamin K), D from day 8 until 4 years

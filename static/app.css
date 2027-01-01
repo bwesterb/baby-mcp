@@ -56,8 +56,8 @@ footer{position:relative}footer .viewas{position:absolute;right:2px;top:50%;tran
 .tl text.sum.w{font-size:11px}
 table.week a{color:var(--acc);text-decoration:none}
 svg .band{fill:currentColor;opacity:.12}
-.chart .hit{cursor:pointer}.chart .pick-col{fill:var(--acc);opacity:.14}.chart circle.on{stroke:var(--fg);stroke-width:2;r:5}.chart .pick{min-height:1.4em;margin:4px 0 2px;font-size:14px}
-.chart-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.chart-head h2{margin:0}.seg{display:flex;flex:none;margin-left:auto;border:1px solid var(--bd);border-radius:999px;overflow:hidden}.seg button{padding:0 11px;height:26px;border:0;border-radius:0;font-size:13px;line-height:1;color:var(--mut)}.seg button[aria-pressed=true]{background:var(--acc);color:var(--card);font-weight:600}.seg button:focus-visible{outline-offset:-3px}.zoom{display:flex;gap:4px;flex:none}.zoom button{padding:0;width:32px;height:28px;border-radius:999px;line-height:1}.zoom button:disabled{opacity:.3;cursor:default}
+.chart .hit{cursor:pointer}.chart .pick-col{fill:var(--acc);opacity:.14}.chart circle.hit{stroke:var(--card);stroke-width:2;paint-order:stroke}.chart text.curve{fill:var(--fg);font-weight:600;paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round;pointer-events:none}.chart circle.on{stroke:var(--fg);stroke-width:2;r:5}.chart .pick{min-height:1.4em;margin:4px 0 2px;font-size:14px}
+.chart-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.chart-head h2{margin:0}.zoom{display:flex;gap:4px;flex:none}.zoom button{padding:0;width:32px;height:28px;border-radius:999px;line-height:1}.zoom button:disabled{opacity:.3;cursor:default}
 .plot{position:relative;display:flex;margin-top:8px}.plot .yaxis{flex:none}.plot .scroll{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;overscroll-behavior-x:contain}.plot .scroll::-webkit-scrollbar{display:none}.plot .scroll svg{display:block}.plot .over{position:absolute;left:40px;top:0;width:calc(100% - 40px);pointer-events:none}
 
 /* What's next: the feed first and large, the rest under it */

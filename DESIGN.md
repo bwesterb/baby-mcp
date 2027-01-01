@@ -269,7 +269,7 @@ Passkey session required. English labels. *(v1)*
   it keeps trying. A *viewer* sees
   only the charts.
 - **Charts** (`/charts`; days and times in the configured time zone, wherever
-  the phone is): weight change since birth and the growth chart (TNO or WHO)
+  the phone is): the weight percentile chart
   (see Growth), ml per day by kind (pumped breast milk, formula), minutes at the breast per day (left and right), a per-kg chart (see
   Feeding guidance), feeds and
   diapers per day (each diaper once: wet, wet + dirty striped, dirty), with
@@ -364,10 +364,10 @@ method, including the WHO's adjustment beyond ±3 SD, and the percentile.
   whether (and when) birth weight was regained.
 - `stats`: the percentile of each day's weight.
 - Status and day pages: the percentile next to the weight.
-- Charts: a growth chart over age since birth with the P3–P97 and P15–P85
-  bands and the median, birth weight at day 0 and every weighing. A switch on
-  it picks the reference: TNO's (the default) or the WHO's, remembered per
-  device; with only one table there is no switch.
+- Charts: one chart of her percentile over age, with a curve each for TNO,
+  the WHO (from the birth weight on) and, in the first month, the change since
+  birth (below). The axis is spaced by z-score, so P97 and P99 stay apart.
+  The grams and the change are in a weighing's details.
 
 TNO's reference is the Fifth Dutch Growth Study (2009), the one behind the
 Dutch growth charts: LMS per sex at ages a week or more apart, interpolated
@@ -375,8 +375,7 @@ per day, from day 7 (girls) or 14 (boys), without the WHO's ±3 SD adjustment.
 It is read from `<state>/nl_2009_wgt_{male,female}_nl.txt` (also not part of
 this repository). `status`, `stats` and the status and day pages give TNO's
 percentile, or the WHO's for weights before TNO's first age (such as the birth
-weight) or without TNO's table, and say which (`P46 (TNO)`, `reference`); the
-switch on the chart doesn't change them.
+weight) or without TNO's table, and say which (`P46 (TNO)`, `reference`).
 
 The standard does not model the normal weight loss in the first days, so a
 percentile dip in the first week is expected. Percentiles are a reference,
@@ -390,8 +389,7 @@ the figure in Paul et al., Pediatrics 2016 (see `data/README.md`; not part of
 this repository). The percentile of a value lies between two curves and is
 interpolated on the normal (z) scale. `status` reports it as
 `weight_change_percentile`; the status and day pages show it next to the
-weight; the charts page has a weight-change chart with the P5–P95 and
-P25–P75 bands and the median. (The Newborn Weight Tool, Newt, is based on the
+weight; the chart has it as a curve, which stops at the table's P5 and P95. (The Newborn Weight Tool, Newt, is based on the
 same research; its terms forbid copying or analysing it, so it is not used.)
 
 Later: length and head circumference (fields and WHO tables), once measured.

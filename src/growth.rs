@@ -129,6 +129,7 @@ impl Table {
     }
 
     /// Weight in grams at the given percentile (0–100) and age.
+    #[cfg(test)]
     pub fn grams_at_percentile(&self, sex: Sex, age_days: i64, percentile: f64) -> Option<f64> {
         Some(at_z(self.lms(sex, age_days)?, probit(percentile / 100.0)) * 1000.0)
     }
@@ -246,7 +247,7 @@ pub fn percentile(z: f64) -> f64 {
 }
 
 /// Inverse of the standard normal CDF (Acklam's rational approximation).
-fn probit(p: f64) -> f64 {
+pub fn probit(p: f64) -> f64 {
     const A: [f64; 6] = [
         -3.969683028665376e1,
         2.209460984245205e2,
@@ -377,10 +378,6 @@ impl WeightChange {
             Delivery::Vaginal => 0,
             Delivery::Cesarean => 1,
         }]
-    }
-
-    pub fn max_day(&self, d: Delivery) -> f64 {
-        self.rows(d).last().map(|r| r.0).unwrap_or(0.0)
     }
 
     /// The percentile curves' values (in % change) at `day`, interpolated.

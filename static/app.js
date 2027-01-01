@@ -770,27 +770,23 @@ if ($('charts')) (() => {
   // The weighings (with birth), each with what changed since the one before.
   function weighings() {
     const out = [];
-    if (data.birth && data.birth_weight_g) out.push({at: data.birth, g: data.birth_weight_g, birth: true, change: 0});
+    if (data.birth && data.birth_weight_g) out.push({at: data.birth, g: data.birth_weight_g, birth: true, percentiles: data.birth_percentiles || {}});
     for (const w of data.weights) if (!data.birth || w.at > data.birth) out.push(w);
     return out;
   }
-  // What the growth chart compares with: TNO's Dutch reference unless the WHO's
-  // was picked (on this device); whichever there is when only one is.
-  const GROWTH_REFS = {
-    tno: {label: 'TNO', about: 'Dutch children, breast- and formula-fed: TNO weight-for-age, Fifth Dutch Growth Study (2009). It starts at 1 week for girls and 2 weeks for boys.'},
-    who: {label: 'WHO', about: 'WHO weight-for-age: how breast-fed children in good conditions grow, in six countries.'},
-  };
-  const growthRefs = () => Object.keys(GROWTH_REFS).filter((k) => data[k]);
-  function growthRef() {
-    const have = growthRefs(), want = localStorage.getItem('growthRef');
-    return have.includes(want) ? want : have[0];
-  }
+  // What her weight is compared with: a curve each in the growth chart.
+  const GROWTH_REFS = [
+    {key: 'tno', name: 'TNO', color: 'var(--milk)', about: () => 'TNO: her weight among Dutch children, breast- and formula-fed (Fifth Dutch Growth Study, 2009); from 1 week for girls, 2 weeks for boys.'},
+    {key: 'who', name: 'WHO', color: 'var(--formula)', about: () => 'WHO: her weight by the WHO standard, how breast-fed children in good conditions grow, in six countries. Both are weight for age, and neither models the usual weight loss of the first days, so a dip there is expected.'},
+    {key: 'change', name: 'change', legend: 'change since birth', color: 'var(--add)', about: () => `Change: her weight change since birth in % of birth weight, in the first month, among newborns after ${esc(data.delivery || 'the same kind of birth')} (Paul et al., Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days). It only tells P5 to P95: a point on either may lie beyond it.`},
+  ];
   function weighingText(ws, i) {
     const w = ws[i], prev = ws[i - 1];
     let s = `${longDay(dateOf(w.at))} ${hm(w.at)}: ${w.g} g`;
-    if (w.birth) return s + ' (birth weight)';
-    const ref = growthRef();
-    if (ref && w[ref]) s += ` · ${w[ref]} (${GROWTH_REFS[ref].label})`;
+    if (w.birth) s += ' (birth weight)';
+    for (const r of GROWTH_REFS) if (w.percentiles[r.key]) s += ` · ${w.percentiles[r.key].label} ${r.name}`;
+    if (w.birth) return s;
+    if (w.change != null) s += ` · ${signed(w.change, 1)}% since birth`;
     if (prev) {
       const days = (w.at - prev.at) / 86400, dg = w.g - prev.g;
       s += ` · ${signed(dg)} g since ${prev.birth ? 'birth' : longDay(dateOf(prev.at))}`;
@@ -800,94 +796,44 @@ if ($('charts')) (() => {
   }
   const picked = (w, sel) => sel.at ? w.at === sel.at : inSel(dateOf(w.at), sel);
   // A weighing's dot: picked on its own (its day elsewhere).
-  const dot = (cx, cy, w, title) => `<circle class="hit${w.birth ? '' : ' w'}" data-a="${dateOf(w.at)}" data-b="${dateOf(w.at)}" data-at="${w.at}" cx="${f(cx)}" cy="${f(cy)}" r="4" fill="var(--red)"><title>${esc(title)}</title></circle>`;
-  // The values of a line in view (and the points either side of it).
-  function nearView(pts, v0, v1) {
-    const i = pts.findIndex((p) => p[0] >= v0), j = pts.findLastIndex((p) => p[0] < v1);
-    const lo = i < 0 ? pts.length - 1 : Math.max(0, i - 1), hi = j < 0 ? 0 : Math.min(pts.length - 1, j + 1);
-    return pts.slice(Math.min(lo, hi), Math.max(lo, hi) + 1);
-  }
-
+  const dot = (cx, cy, w, title, color) => `<circle class="hit${w.birth ? '' : ' w'}" data-a="${dateOf(w.at)}" data-b="${dateOf(w.at)}" data-at="${w.at}" cx="${f(cx)}" cy="${f(cy)}" r="4" fill="${color}"><title>${esc(title)}</title></circle>`;
+  // Percentiles over age, a curve per reference. Spaced as on the normal curve
+  // (by z-score), so that the extremes don't crowd together at the edges.
   function growthChart() {
     if (!data.birth) return null;
     const ws = weighings();
     if (!ws.length) return null;
-    const b = data.birth, pts = ws.map((w) => [w.at, w.g]);
-    const refs = growthRefs(), ref = growthRef(), lines = data[ref];
-    const curve = (k) => lines ? lines.ages.map((d, j) => [b + d * 86400, lines.grams[k][j]]).filter((p) => p[1] != null) : [];
-    const [p3, p15, p50, p85, p97] = [0, 1, 2, 3, 4].map(curve);
-    const H = 200, bottom = H - BOTTOM, top = 8;
+    const LINES = [[0.1, 3.09], [1, 2.326], [3, 1.881], [15, 1.036], [50, 0]];
+    const Z = [...LINES.map(([p, z]) => [p, -z]), ...LINES.slice(0, -1).map(([p, z]) => [100 - p, z]).reverse()];
+    const clamp = (z) => Math.max(-3.4, Math.min(3.4, z));
+    const curves = GROWTH_REFS.map((r) => ({...r, pts: ws.map((w, i) => [w.at, w.percentiles[r.key], i]).filter(([, p]) => p).map(([t, p, i]) => [t, clamp(p.z), i])}))
+      .filter((c) => c.pts.length);
+    const zs = curves.flatMap((c) => c.pts.map((p) => p[1]));
+    const lo = Math.min(-2.1, ...zs.map((z) => z - 0.25)), hi = Math.max(2.1, ...zs.map((z) => z + 0.25));
+    const H = 240, bottom = H - BOTTOM, top = 8;
+    const y = (z) => top + (hi - z) / (hi - lo) * (bottom - top);
+    const grid = Z.filter(([, z]) => z >= lo && z <= hi).map(([p, z]) => [y(z), `P${p}`, p === 50]);
     return {
-      key: 'growth', title: '⚖️ Growth', H,
-      choice: refs.length > 1 ? {value: ref, label: 'Compare with', options: refs.map((k) => [k, GROWTH_REFS[k].label])} : null,
-      ticks: ageTicks, dayHits: true,
-      domain: span,
-      fit(v0, v1) {
-        const ys = [...nearView(pts, v0, v1), ...p3.filter(([t]) => t >= v0 - 86400 && t <= v1 + 86400), ...p97.filter(([t]) => t >= v0 - 86400 && t <= v1 + 86400)].map((p) => p[1]);
-        const range = Math.max(...ys) - Math.min(...ys), pad = Math.max(range * 0.08, 50);
-        const step = gridStep(range + 2 * pad, 4, 50);
-        const lo = Math.floor((Math.min(...ys) - pad) / step) * step, hi = Math.ceil((Math.max(...ys) + pad) / step) * step;
-        const y = (g) => top + (hi - g) / (hi - lo) * (bottom - top);
-        const grid = [];
-        for (let g = lo; g <= hi + 1e-9; g += step) grid.push([y(g), `${(g / 1000).toFixed(step >= 1000 ? 0 : step >= 100 ? 1 : 2)} kg`]);
-        return {y, grid, key: `${lo},${hi}`};
-      },
-      draw({x, fit}) {
-        const y = fit.y, line = (c) => c.map(([t, g]) => `${f(x(t))},${f(y(g))}`).join(' ');
-        let s = '';
-        if (p50.length) {
-          s += `<polygon points="${line([...p3, ...p97.slice().reverse()])}" fill="var(--milk)" fill-opacity=".10"/><polygon points="${line([...p15, ...p85.slice().reverse()])}" fill="var(--milk)" fill-opacity=".14"/>`;
-          s += `<polyline points="${line(p50)}" fill="none" stroke="var(--milk)" stroke-opacity=".6" stroke-dasharray="4 4"/>`;
+      key: 'growth', title: '⚖️ Weight percentile', H, ticks: ageTicks, dayHits: true, domain: span,
+      fit: () => ({y, grid, key: ''}),
+      draw({x, W}) {
+        let s = '', over = '';
+        if (data.now - ws[ws.length - 1].at >= 86400) s += todayMarker(x(data.now), bottom);
+        for (const c of curves) s += `<polyline points="${c.pts.map(([t, z]) => `${f(x(t))},${f(y(z))}`).join(' ')}" fill="none" stroke="${c.color}" stroke-width="2" stroke-linejoin="round"/>`;
+        // Each curve's name at its end: over it, or under it if another is higher there.
+        const ends = curves.map((c) => ({c, t: c.pts[c.pts.length - 1][0], z: c.pts[c.pts.length - 1][1]}));
+        for (const e of ends) {
+          const above = !curves.some((o) => o !== e.c && o.pts.some(([t, z]) => t === e.t && (z > e.z || (z === e.z && curves.indexOf(o) < curves.indexOf(e.c)))));
+          const px = Math.min(Math.max(x(e.t), textW(e.c.name) / 2), W - textW(e.c.name) / 2);
+          over += `<text class="curve" x="${f(px)}" y="${f(y(e.z) + (above ? -9 : 18))}" text-anchor="middle">${e.c.name}</text>`;
         }
-        if (data.now - pts[pts.length - 1][0] >= 86400) s += todayMarker(x(data.now), bottom);
-        s += `<polyline points="${line(pts)}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
-        return {under: s, over: ws.map((w, i) => dot(x(w.at), y(w.g), w, weighingText(ws, i))).join('')};
-      },
-      about: lines ? `Bands: P3–P97 and P15–P85; dashed: median. ${GROWTH_REFS[ref].about}` : '',
-      legend: lines ? 'Red: her weighings. A reference, not a diagnosis.'
-        : 'To compare with the TNO or WHO growth charts, set <code>sex</code> in the config and put their weight-for-age tables on the server (see data/README.md).',
-      info: (sel) => ws.map((w, i) => i).filter((i) => picked(ws[i], sel)).slice(-3).map((i) => weighingText(ws, i)).join('; '),
-    };
-  }
-
-  function changeChart() {
-    const c = data.change;
-    if (!c || !data.birth) return null;
-    const b = data.birth, ws = weighings(), n = c.percentiles.length;
-    const end = b + Math.min(c.span, Math.max((data.now - b) / 86400 + 2, 14)) * 86400;
-    const pts = ws.map((w) => [w.at, w.change || 0]).filter(([t]) => t <= b + c.span * 86400);
-    const col = (k) => c.ages.map((d, j) => [b + d * 86400, c.percent[k][j]]);
-    const H = 200, bottom = H - BOTTOM, top = 8;
-    return {
-      key: 'change', title: '📉 Weight change since birth', H, ticks: ageTicks, dayHits: true,
-      domain: () => [start(data.from), end],
-      fit(v0, v1) {
-        const ys = [...nearView(pts, v0, v1).map((p) => p[1]),
-          ...c.ages.flatMap((d, j) => { const t = b + d * 86400; return t >= v0 - 21600 && t <= v1 + 21600 ? c.percent.map((r) => r[j]) : []; })];
-        const lo = Math.floor(Math.min(0, ...ys) - 1), hi = Math.ceil(Math.max(...ys) + 1);
-        const step = hi - lo > 20 ? 5 : 2;
-        const y = (v) => top + (hi - v) / (hi - lo) * (bottom - top);
-        const grid = [];
-        for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) grid.push([y(v), `${v > 0 ? '+' : ''}${v}%`, v === 0]);
-        return {y, grid, key: `${lo},${hi}`};
-      },
-      draw({x, fit}) {
-        const y = fit.y, line = (p) => p.map(([t, v]) => `${f(x(t))},${f(y(v))}`).join(' ');
-        let s = '';
-        if (n >= 7) {
-          s += `<polygon points="${line([...col(0), ...col(n - 1).reverse()])}" fill="var(--wet)" fill-opacity=".10"/><polygon points="${line([...col(2), ...col(n - 3).reverse()])}" fill="var(--wet)" fill-opacity=".14"/>`;
-        }
-        const mid = c.percentiles.includes(50) ? c.percentiles.indexOf(50) : Math.floor(n / 2);
-        s += `<polyline points="${line(col(mid))}" fill="none" stroke="var(--wet)" stroke-opacity=".7" stroke-dasharray="4 4"/>`;
-        if (data.now < end && (!pts.length || data.now - pts[pts.length - 1][0] >= 86400)) s += todayMarker(x(data.now), bottom);
-        s += `<polyline points="${line(pts)}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
-        const over = ws.map((w, i) => (!w.birth && pts[i]) ? dot(x(w.at), y(w.change), w, `day ${f((w.at - b) / 86400)}: ${signed(w.change, 1)}%${w.change_p ? ' · ' + w.change_p : ''}`) : '').join('');
+        for (const c of curves) for (const [t, z, i] of c.pts) over += dot(x(t), y(z), ws[i], weighingText(ws, i), c.color);
         return {under: s, over};
       },
-      legend: 'Red: her weighings. A reference, not a diagnosis.',
-      about: `${n >= 7 ? `Bands: P${c.percentiles[0]}–P${c.percentiles[n - 1]} and P${c.percentiles[2]}–P${c.percentiles[n - 3]}, dashed` : 'Dashed'}: median, for newborns after ${esc(c.delivery)} (Paul et al., Pediatrics 2016, all feeding types; read from the published figure, so approximate, especially in the first two days).`,
-      info: (sel) => ws.filter((w) => !w.birth && picked(w, sel) && w.at <= b + c.span * 86400)
-        .slice(-3).map((w) => `${longDay(dateOf(w.at))}: ${signed(w.change, 1)}% since birth${w.change_p ? ' · ' + w.change_p : ''}`).join('; '),
+      legend: curves.length ? curves.map((c) => `${swatch(c.color)} ${c.legend || c.name} `).join('') + '<br>A reference, not a diagnosis.'
+        : 'To see percentiles, set <code>sex</code> in the config and put the TNO or WHO weight-for-age tables on the server (see data/README.md).',
+      about: curves.length ? `Each dot is a weighing; P50 is the middle child, P97 heavier than 97 in 100. A level curve means growing along with the others.${curves.map((c) => '<br>' + c.about()).join('')}` : '',
+      info: (sel) => ws.map((w, i) => i).filter((i) => picked(ws[i], sel)).slice(-3).map((i) => weighingText(ws, i)).join('; '),
     };
   }
 
@@ -952,7 +898,7 @@ if ($('charts')) (() => {
   function specs() {
     const pr = data.projection || {};
     return [
-      changeChart(), growthChart(), perKgChart(), tempChart(),
+      growthChart(), perKgChart(), tempChart(),
       bars({
         key: 'bottle', title: 'Bottle per day', unit: 'ml', band: true, projection: pr.total_ml,
         series: [{name: 'breast milk', color: 'var(--milk)', v: (p) => p.breastmilk_ml}, {name: 'formula', color: 'var(--formula)', v: (p) => p.formula_ml}],
@@ -1066,7 +1012,7 @@ if ($('charts')) (() => {
     const open = new Set([...root.querySelectorAll('.chart details[open]')].map((d) => d.closest('.chart').dataset.key));
     let html = data.viewer ? '<p class="mut">Up to and including yesterday.</p>' : '';
     for (const sp of list) {
-      html += `<div class="card chart" data-key="${sp.key}"><div class="chart-head"><h2>${esc(sp.title)}</h2>${sp.choice ? `<span class="seg" role="group" aria-label="${sp.choice.label}">${sp.choice.options.map(([k, l]) => `<button type="button" data-ref="${k}" aria-pressed="${k === sp.choice.value}">${l}</button>`).join('')}</span>` : ''}<span class="zoom"><button type="button" data-z="-1" aria-label="Zoom out">−</button><button type="button" data-z="1" aria-label="Zoom in">+</button></span></div>` +
+      html += `<div class="card chart" data-key="${sp.key}"><div class="chart-head"><h2>${esc(sp.title)}</h2><span class="zoom"><button type="button" data-z="-1" aria-label="Zoom out">−</button><button type="button" data-z="1" aria-label="Zoom in">+</button></span></div>` +
         `<div class="plot"><svg class="yaxis" width="${AXIS}"></svg><div class="scroll"></div><svg class="over"></svg></div><p class="pick"></p><p class="mut">${sp.legend}</p>${sp.about ? `<details${open.has(sp.key) ? ' open' : ''}><summary>About this chart</summary><p class="mut">${sp.about}</p></details>` : ''}</div>`;
     }
     root.innerHTML = html;
@@ -1109,13 +1055,6 @@ if ($('charts')) (() => {
       localStorage.setItem('chartZoom', String(z));
       for (const c of charts) paint(c, anchor);
       showPick();
-      return;
-    }
-    const rb = e.target.closest('[data-ref]');
-    if (rb) {
-      localStorage.setItem('growthRef', rb.dataset.ref);
-      build();
-      root.querySelector(`[data-ref="${rb.dataset.ref}"]`)?.focus({preventScroll: true});
       return;
     }
     const el = e.target.closest('[data-a]');

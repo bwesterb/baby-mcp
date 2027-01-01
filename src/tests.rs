@@ -916,7 +916,10 @@ async fn web_pages() {
     };
     let v: Value = serde_json::from_str(&send(&t, charts()).await.body).unwrap();
     if t.app.growth.is_some() {
-        assert!(v["who"]["grams"].is_array(), "growth bands missing: {v}");
+        assert!(
+            v["birth_percentiles"]["who"]["z"].is_number(),
+            "birth percentile missing: {v}"
+        );
     }
     assert_eq!(v["temps"], json!([]), "no temperatures without readings");
     for v in ["36.9", "38.1"] {
@@ -945,8 +948,8 @@ async fn web_pages() {
     assert_eq!(v["temps"][1][1], 38.1);
     if t.app.change.is_some() {
         assert_eq!(
-            v["change"]["delivery"], "a C-section",
-            "weight-change chart missing: {v}"
+            v["delivery"], "a C-section",
+            "weight-change reference missing: {v}"
         );
     }
     // Status: last and next grouped per kind; previous days.
