@@ -76,7 +76,8 @@ takes precedence.
   per 24 h and longest pause by age and weight, with an optional higher aim.
   "At the latest" and warnings follow from it.
 - **Which breast to start with**: the side used less over the last 24 hours.
-- **Growth**: WHO weight-for-age percentiles, and the first-month weight change
+- **Growth**: weight-for-age percentiles from TNO's Dutch reference (the WHO's in the
+  first week or two), a growth chart against either (a switch on the chart), and the first-month weight change
   against newborns with the same delivery mode (Paul et al., Pediatrics 2016).
   The tables are not in this repository; see [`data/README.md`](data/README.md).
 - **Vitamins**: K daily from day 8 until 12 weeks (not on a day after at
@@ -111,9 +112,9 @@ takes precedence.
 | `state` | state directory (SQLite database, reference tables) |
 | `tz` | time zone for clock times |
 | `oauth_redirect_hosts` | hosts OAuth clients may redirect to, default `claude.ai`, `claude.com` |
-| `growth_table`, `weight_change_table` | paths of the reference tables, default in the state directory |
+| `growth_table`, `weight_change_table` | paths of the WHO and weight-change tables, default in the state directory (TNO's are always read from there) |
 | `baby.name`, `baby.birth`, `baby.birth_weight_g` | the baby |
-| `baby.sex`, `baby.delivery` | select the WHO standard and the weight-change reference |
+| `baby.sex`, `baby.delivery` | select the WHO and TNO references and the weight-change reference |
 | `baby.aim_feeds_per_day` | plan at least this many feeds per 24 h |
 
 ## Building and running

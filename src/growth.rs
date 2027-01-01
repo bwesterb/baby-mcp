@@ -1,6 +1,7 @@
-//! Growth against the WHO Child Growth Standards (weight-for-age), using the
-//! WHO's LMS method. The table is read from disk at startup and is not part
-//! of this repository; see data/README.md for where to get it.
+//! Growth against the WHO Child Growth Standards and TNO's Dutch reference
+//! (weight-for-age), using the LMS method. The tables are read from disk at
+//! startup and are not part of this repository; see data/README.md for where
+//! to get them.
 
 use serde::Deserialize;
 use std::path::Path;
@@ -19,10 +20,17 @@ struct Lms {
     s: f64,
 }
 
-/// The weight-for-age table: LMS rows per sex, indexed by age in days.
+/// A weight-for-age table: LMS rows per sex, one per day of age.
 pub struct Table {
     rows: [Vec<Lms>; 2], // male, female
+    /// Age in days of each sex's first row.
+    first: [i64; 2],
+    /// Apply the WHO's adjustment of z-scores beyond ±3 SD.
+    adjust: bool,
 }
+
+/// TNO's tables (Fifth Dutch Growth Study, 2009), in the state directory.
+pub const TNO_FILES: [&str; 2] = ["nl_2009_wgt_male_nl.txt", "nl_2009_wgt_female_nl.txt"];
 
 impl Table {
     pub fn load(path: &Path) -> Result<Table, String> {
@@ -58,20 +66,45 @@ impl Table {
         if rows.iter().any(Vec::is_empty) {
             return Err("table needs rows for both sexes".into());
         }
-        Ok(Table { rows })
+        Ok(Table {
+            rows,
+            first: [0, 0],
+            adjust: true,
+        })
+    }
+
+    /// TNO's tables from `dir`; `None` unless both are there.
+    pub fn load_tno(dir: &Path) -> Result<Option<Table>, String> {
+        let paths = TNO_FILES.map(|f| dir.join(f));
+        if !paths.iter().all(|p| p.exists()) {
+            return Ok(None);
+        }
+        let mut rows = [vec![], vec![]];
+        let mut first = [0, 0];
+        for (i, (path, sex)) in paths.iter().zip(["male", "female"]).enumerate() {
+            let err = |e: String| format!("{}: {e}", path.display());
+            let raw = std::fs::read_to_string(path).map_err(|e| err(e.to_string()))?;
+            (first[i], rows[i]) = parse_tno(&raw, sex).map_err(err)?;
+        }
+        Ok(Some(Table {
+            rows,
+            first,
+            adjust: false,
+        }))
     }
 
     fn lms(&self, sex: Sex, age_days: i64) -> Option<Lms> {
-        let v = &self.rows[match sex {
+        let i = match sex {
             Sex::Male => 0,
             Sex::Female => 1,
-        }];
-        usize::try_from(age_days)
+        };
+        usize::try_from(age_days - self.first[i])
             .ok()
-            .and_then(|a| v.get(a).copied())
+            .and_then(|a| self.rows[i].get(a).copied())
     }
 
-    /// Weight-for-age z-score, with the WHO's adjustment beyond ±3 SD.
+    /// Weight-for-age z-score; for the WHO table with its adjustment beyond
+    /// ±3 SD.
     pub fn zscore(&self, sex: Sex, age_days: i64, kg: f64) -> Option<f64> {
         let p = self.lms(sex, age_days)?;
         if kg <= 0.0 {
@@ -82,7 +115,9 @@ impl Table {
         } else {
             ((kg / p.m).powf(p.l) - 1.0) / (p.l * p.s)
         };
-        Some(if z > 3.0 {
+        Some(if !self.adjust {
+            z
+        } else if z > 3.0 {
             let (sd2, sd3) = (at_z(p, 2.0), at_z(p, 3.0));
             3.0 + (kg - sd3) / (sd3 - sd2)
         } else if z < -3.0 {
@@ -96,6 +131,17 @@ impl Table {
     /// Weight in grams at the given percentile (0–100) and age.
     pub fn grams_at_percentile(&self, sex: Sex, age_days: i64, percentile: f64) -> Option<f64> {
         Some(at_z(self.lms(sex, age_days)?, probit(percentile / 100.0)) * 1000.0)
+    }
+
+    /// For tests: TNO's tables from data/ if they have been downloaded there.
+    #[cfg(test)]
+    pub fn tno_for_tests() -> Option<std::sync::Arc<Table>> {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/data");
+        let t = Table::load_tno(Path::new(dir)).unwrap();
+        if t.is_none() {
+            eprintln!("note: TNO tables not found; skipping their checks (see data/README.md)");
+        }
+        t.map(std::sync::Arc::new)
     }
 
     /// For tests: the table from data/ if it has been downloaded there.
@@ -112,6 +158,65 @@ impl Table {
             }
         }
     }
+}
+
+/// One of TNO's reference files: `key = value` lines, then `[data]`, a header
+/// `x L M S` and tab-separated rows, x being the age in years (rounded; whole
+/// days, a week or more apart). Gives the first age in days, and a row per day
+/// from there, interpolated linearly.
+fn parse_tno(raw: &str, sex: &str) -> Result<(i64, Vec<Lms>), String> {
+    let (head, data) = raw.split_once("[data]").ok_or("no [data] section")?;
+    for (key, want) in [("yname", "wgt"), ("sex", sex), ("distribution", "LMS")] {
+        let got = head
+            .lines()
+            .filter_map(|l| l.split_once('='))
+            .find(|(k, _)| k.trim() == key)
+            .map(|(_, v)| v.trim());
+        if got != Some(want) {
+            return Err(format!("expected `{key} = {want}`"));
+        }
+    }
+    let mut lines = data.lines().filter(|l| !l.trim().is_empty());
+    if !lines
+        .next()
+        .is_some_and(|h| h.split_whitespace().eq(["x", "L", "M", "S"]))
+    {
+        return Err("expected the columns `x L M S`".into());
+    }
+    let mut first = 0;
+    let mut out: Vec<Lms> = vec![];
+    for line in lines {
+        let bad = || format!("bad row {line:?}");
+        let c = line
+            .split_whitespace()
+            .map(|v| v.parse::<f64>().map_err(|_| bad()))
+            .collect::<Result<Vec<_>, _>>()?;
+        let [x, l, m, s] = c[..] else {
+            return Err(bad());
+        };
+        let day = (x * 365.25).round() as i64;
+        let Some(&p) = out.last() else {
+            first = day;
+            out.push(Lms { l, m, s });
+            continue;
+        };
+        let n = day - (first + out.len() as i64 - 1);
+        if n <= 0 {
+            return Err(format!("{}: ages must ascend", bad()));
+        }
+        for k in 1..=n {
+            let mix = |a: f64, b: f64| a + (b - a) * k as f64 / n as f64;
+            out.push(Lms {
+                l: mix(p.l, l),
+                m: mix(p.m, m),
+                s: mix(p.s, s),
+            });
+        }
+    }
+    if out.is_empty() {
+        return Err("no rows".into());
+    }
+    Ok((first, out))
 }
 
 /// The weight (kg) at z-score `z` (LMS inverse; valid for |z| <= 3).
@@ -432,6 +537,44 @@ mod tests {
             (p - 14.0).abs() < 3.0,
             "14% (vaginal) not back by day 14: {p}"
         );
+    }
+
+    #[test]
+    fn tno_format() {
+        let file = |rows: &str| {
+            format!(
+                "name = nl\nyname = wgt\nsex = female\ndistribution = LMS\n[data]\nx\tL\tM\tS\n{rows}"
+            )
+        };
+        let (first, v) =
+            parse_tno(&file("0.0192\t1\t3\t0.1\n0.0383\t2\t3.7\t0.1\n"), "female").unwrap();
+        assert_eq!((first, v.len()), (7, 8), "days 7 to 14");
+        assert!((v[1].m - 3.1).abs() < 1e-9 && (v[7].l - 2.0).abs() < 1e-9);
+        assert!(
+            parse_tno(&file("0.0192\t1\t3\t0.1\n"), "male").is_err(),
+            "the other sex's file"
+        );
+        assert!(
+            parse_tno(&file("0.1\t1\t3\t0.1\n0.1\t1\t3\t0.1\n"), "female").is_err(),
+            "ages must ascend"
+        );
+        assert!(parse_tno(&file(""), "female").is_err(), "no rows");
+    }
+
+    #[test]
+    fn tno_values() {
+        let Some(t) = Table::tno_for_tests() else {
+            return;
+        };
+        assert!(t.zscore(Sex::Female, 6, 3.5).is_none(), "girls from day 7");
+        assert!(t.zscore(Sex::Male, 13, 3.5).is_none(), "boys from day 14");
+        // Medians straight from the files.
+        assert!(t.zscore(Sex::Female, 7, 3.6628).unwrap().abs() < 1e-9);
+        assert!(t.zscore(Sex::Male, 14, 3.9543).unwrap().abs() < 1e-9);
+        for p in [3.0, 15.0, 50.0, 85.0, 97.0] {
+            let g = t.grams_at_percentile(Sex::Female, 100, p).unwrap();
+            assert!((percentile(t.zscore(Sex::Female, 100, g / 1000.0).unwrap()) - p).abs() < 0.01);
+        }
     }
 
     #[test]

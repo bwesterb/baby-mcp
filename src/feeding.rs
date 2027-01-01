@@ -1262,6 +1262,7 @@ mod tests {
             birth_weight_g: Some(3900.0),
             sex: None,
             growth: None,
+            growth_tno: None,
             delivery: None,
             change: None,
             aim_feeds_per_day: None,

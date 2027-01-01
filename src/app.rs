@@ -15,6 +15,7 @@ pub struct App {
     pub wa: Webauthn,
     pub mem: Mutex<Mem>,
     pub growth: Option<std::sync::Arc<crate::growth::Table>>,
+    pub growth_tno: Option<std::sync::Arc<crate::growth::Table>>,
     pub change: Option<std::sync::Arc<crate::growth::WeightChange>>,
     pub push_client: reqwest::Client,
     /// Bumped on every change to the log (any writer in this process), and
@@ -44,6 +45,14 @@ impl App {
             );
             None
         };
+        let growth_tno = crate::growth::Table::load_tno(&cfg.state)?.map(std::sync::Arc::new);
+        if growth_tno.is_none() {
+            eprintln!(
+                "note: {} not both found in {}; running without TNO growth percentiles",
+                crate::growth::TNO_FILES.join(" and "),
+                cfg.state.display()
+            );
+        }
         let path = cfg.weight_change_table_path();
         let change = if path.exists() {
             Some(std::sync::Arc::new(crate::growth::WeightChange::load(
@@ -85,6 +94,7 @@ impl App {
             wa,
             mem: Mutex::new(Mem::default()),
             growth,
+            growth_tno,
             change,
             push_client: crate::notify::client(),
             version,
@@ -105,6 +115,7 @@ impl App {
             birth_weight_g: self.cfg.baby.birth_weight_g,
             sex: self.cfg.baby.sex,
             growth: self.growth.clone(),
+            growth_tno: self.growth_tno.clone(),
             delivery: self.cfg.baby.delivery,
             change: self.change.clone(),
             aim_feeds_per_day: self.cfg.baby.aim_feeds_per_day,

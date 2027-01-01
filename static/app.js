@@ -774,11 +774,23 @@ if ($('charts')) (() => {
     for (const w of data.weights) if (!data.birth || w.at > data.birth) out.push(w);
     return out;
   }
+  // What the growth chart compares with: TNO's Dutch reference unless the WHO's
+  // was picked (on this device); whichever there is when only one is.
+  const GROWTH_REFS = {
+    tno: {label: 'TNO', about: 'Dutch children, breast- and formula-fed: TNO weight-for-age, Fifth Dutch Growth Study (2009). It starts at 1 week for girls and 2 weeks for boys.'},
+    who: {label: 'WHO', about: 'WHO weight-for-age: how breast-fed children in good conditions grow, in six countries.'},
+  };
+  const growthRefs = () => Object.keys(GROWTH_REFS).filter((k) => data[k]);
+  function growthRef() {
+    const have = growthRefs(), want = localStorage.getItem('growthRef');
+    return have.includes(want) ? want : have[0];
+  }
   function weighingText(ws, i) {
     const w = ws[i], prev = ws[i - 1];
     let s = `${longDay(dateOf(w.at))} ${hm(w.at)}: ${w.g} g`;
     if (w.birth) return s + ' (birth weight)';
-    if (w.who) s += ` · ${w.who}`;
+    const ref = growthRef();
+    if (ref && w[ref]) s += ` · ${w[ref]} (${GROWTH_REFS[ref].label})`;
     if (prev) {
       const days = (w.at - prev.at) / 86400, dg = w.g - prev.g;
       s += ` · ${signed(dg)} g since ${prev.birth ? 'birth' : longDay(dateOf(prev.at))}`;
@@ -801,12 +813,14 @@ if ($('charts')) (() => {
     const ws = weighings();
     if (!ws.length) return null;
     const b = data.birth, pts = ws.map((w) => [w.at, w.g]);
-    const who = data.who;
-    const curve = (k) => who ? who.ages.map((d, j) => [b + d * 86400, who.grams[k][j]]).filter((p) => p[1] != null) : [];
+    const refs = growthRefs(), ref = growthRef(), lines = data[ref];
+    const curve = (k) => lines ? lines.ages.map((d, j) => [b + d * 86400, lines.grams[k][j]]).filter((p) => p[1] != null) : [];
     const [p3, p15, p50, p85, p97] = [0, 1, 2, 3, 4].map(curve);
     const H = 200, bottom = H - BOTTOM, top = 8;
     return {
-      key: 'growth', title: '⚖️ Growth', H, ticks: ageTicks, dayHits: true,
+      key: 'growth', title: '⚖️ Growth', H,
+      choice: refs.length > 1 ? {value: ref, label: 'Compare with', options: refs.map((k) => [k, GROWTH_REFS[k].label])} : null,
+      ticks: ageTicks, dayHits: true,
       domain: span,
       fit(v0, v1) {
         const ys = [...nearView(pts, v0, v1), ...p3.filter(([t]) => t >= v0 - 86400 && t <= v1 + 86400), ...p97.filter(([t]) => t >= v0 - 86400 && t <= v1 + 86400)].map((p) => p[1]);
@@ -829,9 +843,9 @@ if ($('charts')) (() => {
         s += `<polyline points="${line(pts)}" fill="none" stroke="var(--red)" stroke-width="2"/>`;
         return {under: s, over: ws.map((w, i) => dot(x(w.at), y(w.g), w, weighingText(ws, i))).join('')};
       },
-      about: p50.length ? 'Bands: WHO weight-for-age P3–P97 and P15–P85; dashed: median.' : '',
-      legend: p50.length ? 'Red: her weighings. A reference, not a diagnosis.'
-        : 'To compare with the WHO growth standard, set <code>sex</code> in the config and put the WHO weight-for-age table on the server (see data/README.md).',
+      about: lines ? `Bands: P3–P97 and P15–P85; dashed: median. ${GROWTH_REFS[ref].about}` : '',
+      legend: lines ? 'Red: her weighings. A reference, not a diagnosis.'
+        : 'To compare with the TNO or WHO growth charts, set <code>sex</code> in the config and put their weight-for-age tables on the server (see data/README.md).',
       info: (sel) => ws.map((w, i) => i).filter((i) => picked(ws[i], sel)).slice(-3).map((i) => weighingText(ws, i)).join('; '),
     };
   }
@@ -1052,7 +1066,7 @@ if ($('charts')) (() => {
     const open = new Set([...root.querySelectorAll('.chart details[open]')].map((d) => d.closest('.chart').dataset.key));
     let html = data.viewer ? '<p class="mut">Up to and including yesterday.</p>' : '';
     for (const sp of list) {
-      html += `<div class="card chart" data-key="${sp.key}"><div class="chart-head"><h2>${esc(sp.title)}</h2><span class="zoom"><button type="button" data-z="-1" aria-label="Zoom out">−</button><button type="button" data-z="1" aria-label="Zoom in">+</button></span></div>` +
+      html += `<div class="card chart" data-key="${sp.key}"><div class="chart-head"><h2>${esc(sp.title)}</h2>${sp.choice ? `<span class="seg" role="group" aria-label="${sp.choice.label}">${sp.choice.options.map(([k, l]) => `<button type="button" data-ref="${k}" aria-pressed="${k === sp.choice.value}">${l}</button>`).join('')}</span>` : ''}<span class="zoom"><button type="button" data-z="-1" aria-label="Zoom out">−</button><button type="button" data-z="1" aria-label="Zoom in">+</button></span></div>` +
         `<div class="plot"><svg class="yaxis" width="${AXIS}"></svg><div class="scroll"></div><svg class="over"></svg></div><p class="pick"></p><p class="mut">${sp.legend}</p>${sp.about ? `<details${open.has(sp.key) ? ' open' : ''}><summary>About this chart</summary><p class="mut">${sp.about}</p></details>` : ''}</div>`;
     }
     root.innerHTML = html;
@@ -1095,6 +1109,13 @@ if ($('charts')) (() => {
       localStorage.setItem('chartZoom', String(z));
       for (const c of charts) paint(c, anchor);
       showPick();
+      return;
+    }
+    const rb = e.target.closest('[data-ref]');
+    if (rb) {
+      localStorage.setItem('growthRef', rb.dataset.ref);
+      build();
+      root.querySelector(`[data-ref="${rb.dataset.ref}"]`)?.focus({preventScroll: true});
       return;
     }
     const el = e.target.closest('[data-a]');

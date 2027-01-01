@@ -393,16 +393,41 @@ pub struct Baby {
     pub birth: Option<i64>,
     pub birth_weight_g: Option<f64>,
     pub sex: Option<crate::growth::Sex>,
+    /// The WHO's weight-for-age table, and TNO's.
     pub growth: Option<std::sync::Arc<crate::growth::Table>>,
+    pub growth_tno: Option<std::sync::Arc<crate::growth::Table>>,
     pub delivery: Option<crate::growth::Delivery>,
     pub change: Option<std::sync::Arc<crate::growth::WeightChange>>,
     pub aim_feeds_per_day: Option<f64>,
 }
 
 impl Baby {
-    /// Weight-for-age percentile (WHO) of `grams` at time `t`.
-    pub fn weight_percentile(&self, grams: f64, t: i64) -> Option<(f64, f64)> {
-        let (sex, birth, table) = (self.sex?, self.birth?, self.growth.as_ref()?);
+    /// Weight-for-age percentile and z-score of `grams` at time `t`, and whose
+    /// reference it is: TNO's, or the WHO's where TNO's has nothing (the first
+    /// week or two, or without the table).
+    pub fn weight_percentile(&self, grams: f64, t: i64) -> Option<(f64, f64, &'static str)> {
+        [("TNO", &self.growth_tno), ("WHO", &self.growth)]
+            .into_iter()
+            .find_map(|(name, table)| {
+                let (p, z) = self.percentile_in(table.as_ref()?, grams, t)?;
+                Some((p, z, name))
+            })
+    }
+
+    /// The same as text, e.g. "P46 (TNO)".
+    pub fn weight_percentile_label(&self, grams: f64, t: i64) -> Option<String> {
+        let (p, _, name) = self.weight_percentile(grams, t)?;
+        Some(format!("{} ({name})", crate::growth::label(p)))
+    }
+
+    /// Percentile and z-score of `grams` at time `t` in `table`.
+    pub fn percentile_in(
+        &self,
+        table: &crate::growth::Table,
+        grams: f64,
+        t: i64,
+    ) -> Option<(f64, f64)> {
+        let (sex, birth) = (self.sex?, self.birth?);
         if t < birth {
             return None;
         }
@@ -441,9 +466,9 @@ impl Baby {
 
     pub(crate) fn percentile_json(&self, grams: f64, t: i64) -> Value {
         match self.weight_percentile(grams, t) {
-            Some((p, z)) => {
+            Some((p, z, name)) => {
                 json!({"percentile": (p * 10.0).round() / 10.0, "label": crate::growth::label(p),
-                                   "z": (z * 100.0).round() / 100.0})
+                                   "z": (z * 100.0).round() / 100.0, "reference": name})
             }
             None => Value::Null,
         }
@@ -626,8 +651,7 @@ pub fn stats_of(clock: &Clock, baby: &Baby, all: &[Entry], from: i64, to: i64) -
             weight_percentile: day
                 .iter()
                 .rfind(|e| e.num("weight_g").is_some())
-                .and_then(|e| baby.weight_percentile(e.num("weight_g")?, e.at))
-                .map(|(p, _)| crate::growth::label(p)),
+                .and_then(|e| baby.weight_percentile_label(e.num("weight_g")?, e.at)),
             longest_night_gap_min: night_stretch(clock, &eps, start).map(|s| (s + 30) / 60),
         });
         start = end;
@@ -639,6 +663,38 @@ pub fn stats_of(clock: &Clock, baby: &Baby, all: &[Entry], from: i64, to: i64) -
 pub mod tests {
     use super::*;
     use crate::db::Db;
+
+    #[test]
+    fn weight_percentile_reference() {
+        let (Some(who), Some(tno)) = (
+            crate::growth::Table::for_tests(),
+            crate::growth::Table::tno_for_tests(),
+        ) else {
+            return;
+        };
+        let mut baby = Baby {
+            name: "B".into(),
+            birth: Some(0),
+            birth_weight_g: None,
+            sex: Some(crate::growth::Sex::Female),
+            growth: Some(who),
+            growth_tno: Some(tno),
+            delivery: None,
+            change: None,
+            aim_feeds_per_day: None,
+        };
+        let name = |b: &Baby, day: i64| b.weight_percentile(3662.8, day * 86400).map(|p| p.2);
+        assert_eq!(name(&baby, 6), Some("WHO"), "before TNO's first week");
+        assert_eq!(name(&baby, 7), Some("TNO"));
+        assert_eq!(
+            baby.weight_percentile_label(3662.8, 7 * 86400).as_deref(),
+            Some("P50 (TNO)")
+        );
+        baby.growth = None;
+        assert_eq!(name(&baby, 6), None);
+        baby.growth_tno = None;
+        assert_eq!(name(&baby, 7), None);
+    }
 
     pub fn setup() -> (tempfile::TempDir, Db, i64) {
         let dir = tempfile::tempdir().unwrap();
@@ -702,6 +758,7 @@ pub mod tests {
             birth_weight_g: None,
             sex: None,
             growth: None,
+            growth_tno: None,
             delivery: None,
             change: None,
             aim_feeds_per_day: None,
@@ -790,6 +847,7 @@ pub mod tests {
                 birth_weight_g: None,
                 sex: None,
                 growth: None,
+                growth_tno: None,
                 delivery: None,
                 change: None,
                 aim_feeds_per_day: None,
@@ -826,7 +884,7 @@ pub mod tests {
             assert_eq!((t2.diapers, t2.wet, t2.dirty, t2.wet_and_dirty), (2, 2, 1, 1), "a wet and dirty diaper counts once");
             let baby = Baby { name: "B".into(), birth: Some(clock.parse("2025-10-31 16:40", 0).unwrap()),
                               birth_weight_g: Some(3900.0), sex: Some(crate::growth::Sex::Female),
-                              growth: crate::growth::Table::for_tests(), delivery: Some(crate::growth::Delivery::Cesarean),
+                              growth: crate::growth::Table::for_tests(), growth_tno: None, delivery: Some(crate::growth::Delivery::Cesarean),
                               change: crate::growth::WeightChange::for_tests(), aim_feeds_per_day: None };
             for (t, f) in [("2025-10-28 19:00", json!({"bath": "with_soap"})), ("2025-11-02 19:00", json!({"bath": "sponge"}))] {
                 insert(c, u, &NewEntry { at: clock.parse(t, now).unwrap(), duration_s: None, text: t.into(),
@@ -891,6 +949,7 @@ pub mod tests {
             assert!(crate::status::status_json(c, &clock, &baby, later).unwrap()["sleep_facing"]["put_down_now"].is_null(), "not hours later");
             if baby.growth.is_some() {
                 assert_eq!(s["birth_weight_percentile"]["label"], "P92");
+                assert_eq!(s["birth_weight_percentile"]["reference"], "WHO");
                 assert!(s["weight_percentile"]["label"].as_str().unwrap().starts_with('P'));
             } else {
                 assert!(s["weight_percentile"].is_null(), "no table, no percentile");

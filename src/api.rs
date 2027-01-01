@@ -16,8 +16,8 @@ use std::sync::Arc;
 
 /// The longest window (about five years).
 const MAX_DAYS: i64 = 5 * 366;
-/// The WHO percentile lines drawn on the weight chart.
-const WHO_LINES: [f64; 5] = [3.0, 15.0, 50.0, 85.0, 97.0];
+/// The percentile lines (WHO or TNO) drawn on the weight chart.
+const GROWTH_LINES: [f64; 5] = [3.0, 15.0, 50.0, 85.0, 97.0];
 
 /// `GET /api/charts?from=YYYY-MM-DD|birth&to=YYYY-MM-DD[&bucket=day|week|month]`:
 /// both days included, by default the last 14 days; the bucket by default
@@ -204,16 +204,19 @@ pub fn chart_data(
     if let Some(b) = birth {
         let age = (to.min(t + 1) - b) as f64 / 86400.0;
         out["age_days"] = json!((age * 100.0).round() / 100.0);
-        // The WHO lines from birth to just past the window (two weeks at
+        // The WHO's and TNO's lines from birth to just past the window (two weeks at
         // least), per day; per week over half a year.
         let end = (crate::growth::age_days(b, to.min(t + 1)) + 2).max(14);
         let step = if end > 183 { 7 } else { 1 };
-        if let (Some(sex), Some(table)) = (baby.sex, &baby.growth) {
+        for (key, table) in [("who", &baby.growth), ("tno", &baby.growth_tno)] {
+            let (Some(sex), Some(table)) = (baby.sex, table) else {
+                continue;
+            };
             let ages: Vec<i64> = (0..=end).step_by(step).collect();
-            out["who"] = json!({
-                "percentiles": WHO_LINES,
+            out[key] = json!({
+                "percentiles": GROWTH_LINES,
                 "ages": ages,
-                "grams": WHO_LINES.iter().map(|p| ages.iter().map(|d| table.grams_at_percentile(sex, *d, *p).map(|g| g.round())).collect::<Vec<_>>()).collect::<Vec<_>>(),
+                "grams": GROWTH_LINES.iter().map(|p| ages.iter().map(|d| table.grams_at_percentile(sex, *d, *p).map(|g| g.round())).collect::<Vec<_>>()).collect::<Vec<_>>(),
             });
         }
         // The change since birth against the reference: when the window
@@ -239,7 +242,7 @@ pub fn chart_data(
 /// Days the per-kg baseline is fitted over.
 const FIT_DAYS: usize = 28;
 
-/// The weighings since birth: when, grams, the WHO percentile, and the
+/// The weighings since birth: when, grams, the WHO and TNO percentiles, and the
 /// change since birth with its percentile (first month).
 fn weights_json(baby: &Baby, since_birth: &[Entry]) -> Vec<Value> {
     since_birth
@@ -247,8 +250,11 @@ fn weights_json(baby: &Baby, since_birth: &[Entry]) -> Vec<Value> {
         .filter_map(|e| {
             let g = e.num("weight_g")?;
             let mut w = json!({"at": e.at, "g": g});
-            if let Some((p, _)) = baby.weight_percentile(g, e.at) {
-                w["who"] = json!(crate::growth::label(p));
+            for (key, table) in [("who", &baby.growth), ("tno", &baby.growth_tno)] {
+                let p = table.as_ref().and_then(|t| baby.percentile_in(t, g, e.at));
+                if let Some((p, _)) = p {
+                    w[key] = json!(crate::growth::label(p));
+                }
             }
             if let Some(pct) = baby.pct_since_birth(g) {
                 w["change"] = json!((pct * 10.0).round() / 10.0);
@@ -297,6 +303,7 @@ mod tests {
             birth_weight_g: Some(3500.0),
             sex: Some(crate::growth::Sex::Female),
             growth: crate::growth::Table::for_tests(),
+            growth_tno: crate::growth::Table::tno_for_tests(),
             delivery: Some(crate::growth::Delivery::Cesarean),
             change: crate::growth::WeightChange::for_tests(),
             aim_feeds_per_day: None,
@@ -334,6 +341,15 @@ mod tests {
         let w = &v["weights"][8];
         assert!(w["g"].is_number() && w["change"].is_number(), "{w}");
         assert_eq!(w["who"].is_string(), baby.growth.is_some(), "{w}");
+        assert_eq!(w["tno"].is_string(), baby.growth_tno.is_some(), "{w}");
+        if baby.growth_tno.is_some() {
+            assert!(
+                v["weights"][0]["tno"].is_null(),
+                "day 3: before TNO's table"
+            );
+            let g = &v["tno"]["grams"][2];
+            assert!(g[6].is_null() && g[7] == 3663.0, "girls from day 7: {g}");
+        }
         assert!(v["change"].is_null(), "day 59: past the first month");
         if baby.growth.is_some() {
             assert!(v["who"]["grams"][2].as_array().unwrap().len() >= 60);

@@ -18,6 +18,21 @@ The server reads it from `growth_table` in the config, by default
 without percentiles. Tests use `data/who-weight-for-age.tsv` when present
 and skip the WHO-specific checks otherwise.
 
+## TNO growth reference
+
+Percentiles and the growth chart use, by default, TNO's Dutch weight-for-age reference
+(Fifth Dutch Growth Study, 2009; Schönbeck et al. 2011), from TNO's R package
+`nlreferences` (<https://github.com/growthcharts/nlreferences>, AGPL-3). Put
+both files, as they are, in the state directory:
+
+    for sex in male female; do
+      curl -fsSLO https://raw.githubusercontent.com/growthcharts/nlreferences/master/data-raw/data/nl2009/nl_2009_wgt_${sex}_nl.txt
+    done
+
+Without them everything uses the WHO standard; with them the WHO's still
+fills in before TNO's first age (1 week for girls, 2 for boys). Tests use them from
+`data/` when present.
+
 ## First-month weight change
 
 `newborn-weight-change.tsv`: percentiles (P5, P10, P25, P50, P75, P90, P95)

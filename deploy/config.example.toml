@@ -9,6 +9,6 @@ tz     = "Europe/Amsterdam"
 name           = "…"
 birth          = 2026-01-02T03:04:00+01:00
 birth_weight_g = 3500
-sex            = "female"         # or "male": selects the WHO growth standard
+sex            = "female"         # or "male": selects the WHO and TNO growth references
 delivery       = "vaginal"        # or "cesarean": selects the first-month weight-change reference
 # aim_feeds_per_day = 7         # plan at least this many feeds per 24 h (the NVK minimum applies anyway)

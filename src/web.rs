@@ -315,9 +315,7 @@ fn weight_of(entries: &[en::Entry], baby: &en::Baby) -> Option<(f64, Option<Stri
 fn weight_line(e: &en::Entry, baby: &en::Baby, regained: bool) -> Option<(f64, Option<String>)> {
     let w = e.num("weight_g")?;
     let mut sub = vec![];
-    if let Some((p, _)) = baby.weight_percentile(w, e.at) {
-        sub.push(crate::growth::label(p));
-    }
+    sub.extend(baby.weight_percentile_label(w, e.at));
     match baby.change_percentile(w, e.at) {
         Some((c, _, label)) => sub.push(format!(
             "{c:+.1}% vs birth ({label} for {})",
